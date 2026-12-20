@@ -20,7 +20,9 @@
   let ACC, DATA, LOGF, BLDS = [], S = null, tab = 'new', draft = null, img = null, edit = null, wait = [], form = null, flash = '';
 
   // ---------------------------------------------------------------- small helpers
-  const noCache = u => fetch(u + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : (r.status === 404 ? null : Promise.reject(new Error(r.status)))).catch(e => { if (e.message === '404') return null; throw e; });
+  // a file of the site, fresh; a network drop («Failed to fetch», a slow or filtering network) is tried again twice
+  const noCache = (u, tries = 3) => fetch(u + '?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : (r.status === 404 ? null : Promise.reject(new Error(r.status))))
+    .catch(e => { if (e.message === '404') return null; if (tries > 1) return new Promise(ok => setTimeout(ok, 1500 * (4 - tries))).then(() => noCache(u, tries - 1)); throw e; });
   const b64 = b => { b = new Uint8Array(b); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), c => c.charCodeAt(0));
   const today = () => U.amman().iso;
@@ -100,8 +102,10 @@
     }
     if (a === 'withdraw' || a === 'delete') { const p = find(d.id); if (!p) return no('غير موجود'); if (a === 'delete' && !admin) return adminOnly(); P.splice(P.indexOf(p), 1); return { ok: true }; }
     if (a === 'review') { if (!admin) return adminOnly(); d.ids.forEach(id => { const p = find(id); if (p) { p.status = d.ok ? 'live' : 'rejected'; p.review = { by: u, ok: d.ok, note: d.note }; } }); return { ok: true, note: d.ok ? 'موافقة' : 'رفض' }; }
-    if (a === 'stop' || a === 'resume' || a === 'pin') { const p = find(d.id); if (!p) return no('غير موجود'); if (!(a === 'stop' && p.owner === u) && !admin) return adminOnly();
+    if (a === 'stop' || a === 'resume' || a === 'pin') { const p = find(d.id); if (!p) return no('غير موجود'); if (!((a === 'stop' || (a === 'resume' && p.review && p.review.by === u)) && p.owner === u) && !admin) return adminOnly();
       if (a === 'stop') { p.status = 'stopped'; p.review = { by: u, ok: false, note: 'أوقف' }; } else if (a === 'resume') p.status = 'live'; else p.pin = !!d.on; return { ok: true }; }
+    if (a === 'extexts') { const p = find(d.id); if (!p || p.type !== 'exams') return no('غير موجود'); Object.assign(p, { help: d.help, go: d.go, tips: d.tips, soon: Math.max(0, Math.min(60, +d.soon || 0)) }); return { ok: true }; }
+    if (a === 'exmode') { const p = find(d.id); if (!p || p.type !== 'exams') return no('غير موجود'); if (p.owner !== u && !admin) return no('ليس إعلانك'); p.show = d.show; return { ok: true }; }
     if (a === 'settings') { if (!admin) return adminOnly(); DATA.settings = { default: d.default, screens: d.screens }; return { ok: true }; }
     if (a === 'alert') { if (!admin) return adminOnly(); DATA.alert = d.on ? { title: d.title, text: d.text, screens: d.screens, until: new Date(Date.now() + d.hours * 3600e3).toISOString() } : null; return { ok: true }; }
     if (a === 'account') { if (!admin) return adminOnly(); if (d.remove) delete ACC.users[d.user]; else ACC.users[d.user] = Object.assign({}, ACC.users[d.user] || {}, pick(d)); return { ok: true, note: 'لا يُنشأ حساب حقيقي في التجربة' }; }
@@ -168,7 +172,7 @@
   }
   function bar() {
     const el = $('#pp-wait'); if (!el) return;
-    el.innerHTML = wait.length ? `<div class="pp-waitbar"><span class="spinner-border spinner-border-sm"></span> قيد التنفيذ على GitHub: ${wait.map(w => esc(w.what)).join('، ')} · عادةً أقل من دقيقتين، ثم تتحدّث الشاشات خلال 3 دقائق</div>` : '';
+    el.innerHTML = wait.length ? `<div class="pp-waitbar"><span class="spinner-border spinner-border-sm"></span> قيد التنفيذ على GitHub: ${wait.map(w => esc(w.what)).join('، ')} · عادةً نحو دقيقة، ثم تتحدّث الشاشات خلال دقيقة</div>` : '';
   }
   async function reload() {
     if (DEMO) { render(); return; }
@@ -182,13 +186,15 @@
   const ALL = () => ['*', 'g:buildings', 'g:services', ...BLDS, 'others', ...PP.SERVICES, 'exams'];
   const CONCRETE = () => [...BLDS, 'others', ...PP.SERVICES, 'exams'];
   const isAdmin = () => S && S.a.role === 'admin';
+  // an exam timetable: its owner, the admins, and any account allowed to post on all its screens choose what it shows and its texts
+  const exMay = p => p.owner === S.u || isAdmin() || (p.screens || []).every(k => may(S.a, k));
   function may(a, t) {
     const h = a.screens || [];
     if (a.role === 'admin' || h.includes('*') || h.includes(t)) return true;
     if (PP.SERVICES.includes(t)) return h.includes('g:services');
     return !t.startsWith('g:') && t !== '*' && t !== 'exams' && h.includes('g:buildings');
   }
-  const typesOf = a => a.role === 'admin' ? Object.keys(PP.TYPES) : (a.types || []).filter(t => PP.TYPES[t]);
+  const typesOf = a => (a.role === 'admin' ? Object.keys(PP.TYPES) : (a.types || []).filter(t => PP.TYPES[t])).filter(t => t !== 'exams');   // a timetable is put up by the site admin, not composed here
   function state(p) {
     const t = today();
     if (p.status === 'pending') return ['pending', 'بانتظار الموافقة', 'bi-hourglass-split'];
@@ -200,6 +206,16 @@
   }
 
   // ---------------------------------------------------------------- page
+  // the publishing key: when it stops working (recorded when it is renewed) and a warning from 14 days before
+  const TOKLINK = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('إعلانات الشاشات' + ' ' + new Date().toISOString().slice(0, 10)) + '&description=' + encodeURIComponent('Screen posts page: start the Screen posts workflow only') + '&expires_in=none&target_name=marafah&actions=write';
+  const tokExp = () => ACC && ACC.tok && ACC.tok.exp && ACC.tok.exp !== 'none' ? ACC.tok.exp : null;
+  function tokWarn() {
+    const x = tokExp(); if (!x || DEMO) return '';
+    const left = Math.ceil((new Date(x + 'T23:59:59+03:00') - Date.now()) / 864e5);
+    if (left > 14) return '';
+    const msg = left < 0 ? 'انتهت صلاحية مفتاح النشر' : left === 0 ? 'مفتاح النشر ينتهي اليوم' : `مفتاح النشر ينتهي بعد ${left} ${left <= 10 && left > 2 ? 'أيام' : left === 1 ? 'يوم' : left === 2 ? 'يومين' : 'يوماً'}`;
+    return `<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle-fill"></i> <b>${msg}</b> (${U.numDate(x)}). ${isAdmin() ? 'جدّده الآن من «المفتاح وكلمة المرور» بمفتاح بلا انتهاء حتى لا يتوقف النشر.' : 'أبلغ مسؤول الموقع ليجدّده.'}</div>`;
+  }
   function render() {
     if (ACC === undefined) return;
     if (!ACC || !ACC.users || !Object.keys(ACC.users).length) { setup(); return; }
@@ -213,7 +229,7 @@
     app.innerHTML = (DEMO ? demoBar() : '') + `<div class="pp-top"><div><i class="bi bi-person-circle"></i> <b>${esc(S.a.name)}</b> <small class="text-muted" dir="ltr">${esc(S.u)}</small>
         ${isAdmin() ? '<span class="badge text-bg-dark">مسؤول</span>' : S.a.trusted ? '<span class="badge text-bg-success">نشر مباشر</span>' : '<span class="badge text-bg-secondary">بموافقة المسؤول</span>'}</div>
         <button class="btn btn-sm btn-outline-secondary" id="pp-out"><i class="bi bi-box-arrow-right"></i> خروج</button></div>
-      <div id="pp-wait"></div>${flash}
+      <div id="pp-wait"></div>${tokWarn()}${flash}
       <ul class="nav nav-pills pp-tabs mb-3">${T.map(([k, ic, t]) => `<li class="nav-item"><a href="#" class="nav-link ${tab === k ? 'active' : ''}" data-tab="${k}"><i class="bi ${ic}"></i> ${t}</a></li>`).join('')}</ul>
       <div id="pp-body"></div>`;
     flash = '';
@@ -237,7 +253,7 @@
 
   // ---------------------------------------------------------------- first set-up (the site owner, once)
   function setup() {
-    const NEWTOK = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('إعلانات الشاشات') + '&description=' + encodeURIComponent('Screen posts page: start the Screen posts workflow only') + '&expires_in=366&target_name=marafah&actions=write';
+    const NEWTOK = 'https://github.com/settings/personal-access-tokens/new?name=' + encodeURIComponent('إعلانات الشاشات' + ' ' + new Date().toISOString().slice(0, 10)) + '&description=' + encodeURIComponent('Screen posts page: start the Screen posts workflow only') + '&expires_in=none&target_name=marafah&actions=write';   // no expiry: a 30-day key (GitHub's default) stopped the page once
     app.innerHTML = `<div class="card pp-card0"><div class="card-body">
       <h5 class="fw-bold"><i class="bi bi-gear"></i> إعداد إعلانات الشاشات (مرة واحدة، لصاحب الموقع)</h5>
       <p class="small text-muted">تنشئ هنا حساب المسؤول الأول. كلمة المرور لا تُرسل ولا تُحفظ في أي مكان؛ تُستعمل على جهازك فقط لتشفير مفاتيحك. احفظها في مكان آمن: لا يمكن استعادتها.</p>
@@ -438,24 +454,33 @@
     const btns = [];
     if (mode === 'queue') btns.push(`<input class="form-control form-control-sm pp-note" placeholder="ملاحظة / سبب الرفض (اختياري)">`, `<button class="btn btn-sm btn-success" data-do="ok"><i class="bi bi-check-lg"></i> موافقة</button>`,
       `<button class="btn btn-sm btn-outline-danger" data-do="no"><i class="bi bi-x-lg"></i> رفض</button>`);
-    if ((own || A) && mode !== 'queue' && k !== 'ended') btns.push(`<button class="btn btn-sm btn-outline-secondary" data-do="edit"><i class="bi bi-pencil"></i> تعديل</button>`);
+    if ((own || A) && mode !== 'queue' && k !== 'ended' && p.type !== 'exams') btns.push(`<button class="btn btn-sm btn-outline-secondary" data-do="edit"><i class="bi bi-pencil"></i> تعديل</button>`);
     if (k === 'live' || k === 'soon') btns.push(`<button class="btn btn-sm btn-outline-warning" data-do="stop"><i class="bi bi-pause-fill"></i> إيقاف فوري</button>`);
-    if (A && k === 'stopped') btns.push(`<button class="btn btn-sm btn-outline-success" data-do="resume"><i class="bi bi-play-fill"></i> استئناف</button>`);
+    if ((A || (own && p.review && p.review.by === S.u)) && k === 'stopped') btns.push(`<button class="btn btn-sm btn-outline-success" data-do="resume"><i class="bi bi-play-fill"></i> استئناف</button>`);
     if (A && mode !== 'queue') btns.push(`<button class="btn btn-sm btn-outline-secondary" data-do="pin">${p.pin ? '<i class="bi bi-pin-angle-fill"></i> إلغاء التثبيت' : '<i class="bi bi-pin-angle"></i> تثبيت'}</button>`);
     if (own && !A) btns.push(`<button class="btn btn-sm btn-outline-danger" data-do="withdraw"><i class="bi bi-trash"></i> سحب</button>`);
     if (A && mode !== 'queue') btns.push(`<button class="btn btn-sm btn-outline-danger" data-do="delete"><i class="bi bi-trash"></i> حذف</button>`);
     const T = PP.TYPES[p.type] || { t: p.type, ic: 'bi-megaphone' };
+    // an exam timetable: what the screen shows, chosen by its account
+    const sh = p.show || 'exams', exm = p.type === 'exams' && exMay(p) && k !== 'ended' ? `<div class="pp-exm"><small class="fw-bold">ماذا تعرض الشاشة؟</small>${[['exams', 'bi-clipboard-check', 'الامتحانات'], ['both', 'bi-arrow-left-right', 'كلاهما بالتناوب (دقيقة لكل منهما)'], ['lectures', 'bi-easel', 'الجدول الدراسي (المحاضرات)']]
+      .map(([v, ic, t]) => `<button class="btn btn-sm ${sh === v ? 'on' : ''}" data-do="exm" data-v="${v}" aria-pressed="${sh === v}">${sh === v ? '<i class="bi bi-check-circle-fill"></i>' : `<i class="bi ${ic}"></i>`} ${t}${sh === v ? ' <small>(المعروض الآن)</small>' : ''}</button>`).join('')}
+      <div class="pp-exh"><b class="small"><i class="bi bi-pencil-square"></i> نصوص اللوحة</b>
+        <label class="small">سطر المساعدة (أسفل اللوحة)<input class="form-control form-control-sm" data-x="help" maxlength="140" value="${esc(p.help || '')}" placeholder="مثال: مركز التعلم الإلكتروني – مبنى المكتبة · هاتف داخلي 1234"></label>
+        <label class="small">نص التنبيه قبل الامتحان (أحمر نابض)<input class="form-control form-control-sm" data-x="go" maxlength="40" value="${esc(PP.exGo(p))}"></label>
+        <label class="small pp-exs">يبدأ التنبيه قبل الامتحان بـ <input class="form-control form-control-sm" data-x="soon" type="number" min="0" max="60" value="${PP.exSoon(p)}"> دقيقة <small class="text-muted">(0 = بلا تنبيه)</small></label>
+        <label class="small">تعليمات للطلبة (سطر لكل تعليمة؛ تظهر واحدة بعد الأخرى أسفل اللوحة، حتى 8)<textarea class="form-control form-control-sm" data-x="tip" rows="4">${esc(PP.exTip(p))}</textarea></label>
+        <div><button class="btn btn-sm btn-maroon" data-do="extexts"><i class="bi bi-check2"></i> حفظ النصوص</button> <small class="text-muted">النص الفارغ لا يظهر على الشاشة</small></div></div></div></div>` : '';
     return `<div class="pp-item ${k}" data-id="${esc(p.id)}"><div class="pp-ii"><i class="bi ${T.ic}"></i><small>${T.t}</small></div>
       <div class="pp-ib"><b>${p.pin ? '<i class="bi bi-pin-angle-fill text-maroon"></i> ' : ''}${esc(p.title || p.text)}</b>
         ${p.title && p.text ? `<div class="small text-muted pp-clip">${esc(p.text)}</div>` : ''}
         <div class="small"><span class="pp-st ${k}"><i class="bi ${ic}"></i> ${st}</span> · ${esc(p.ownerName || p.owner)} · ${U.numDate(p.start)} – ${U.numDate(p.end)}${p.days && p.days.length ? ' · ' + p.days.map(x => U.DAYS[x] || x).join('، ') : ''}${p.from || p.to ? ` · <bdi dir="ltr">${esc(p.from || '…')}–${esc(p.to || '…')}</bdi>` : ''}</div>
         <div class="small text-muted"><i class="bi bi-display"></i> ${p.screens.map(label).map(esc).join('، ')}</div>
         ${p.review && p.review.note ? `<div class="small ${p.review.ok ? 'text-success' : 'text-danger'}"><i class="bi bi-chat-left-text"></i> ${esc(p.review.note)}</div>` : ''}
-        <div class="pp-acts">${btns.join('')}<button class="btn btn-sm btn-link" data-do="prev"><i class="bi bi-eye"></i> معاينة</button></div><div class="pp-iprev"></div></div></div>`;
+        ${exm}<div class="pp-acts">${btns.join('')}<button class="btn btn-sm btn-link" data-do="prev"><i class="bi bi-eye"></i> معاينة</button></div><div class="pp-iprev"></div></div></div>`;
   }
   function list(mode) {
     const P = DATA.posts || [], f = list.f || 'active';
-    let L = mode === 'mine' ? P.filter(p => p.owner === S.u) : mode === 'queue' ? P.filter(p => p.status === 'pending') : P;
+    let L = mode === 'mine' ? P.filter(p => p.owner === S.u || (p.type === 'exams' && exMay(p))) : mode === 'queue' ? P.filter(p => p.status === 'pending') : P;
     if (mode === 'all' && f !== 'every') L = L.filter(p => f === 'active' ? ['live', 'soon', 'pending'].includes(state(p)[0]) : state(p)[0] === f);
     body().innerHTML = `${mode === 'all' ? `<div class="d-flex gap-2 mb-2 align-items-center"><small>عرض:</small><select class="form-select form-select-sm w-auto" id="pp-f">${[['active', 'الحالية والمجدولة'], ['live', 'معروض الآن'], ['pending', 'بانتظار الموافقة'],
       ['stopped', 'موقوف'], ['rejected', 'مرفوض'], ['ended', 'منتهي'], ['every', 'الكل']].map(([k, t]) => `<option value="${k}" ${f === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>` : ''}
@@ -467,9 +492,14 @@
     body().querySelectorAll('[data-do]').forEach(b => b.onclick = e => {
       const it = b.closest('.pp-item'), p = P.find(x => x.id === it.dataset.id), x = b.dataset.do, note = (it.querySelector('.pp-note') || {}).value || '';
       const nm = '«' + (p.title || p.text).slice(0, 30) + '»';
+      if (x === 'prev' && p.type === 'exams' && !it.querySelector('.pp-iprev').innerHTML) { PP.exLoad(p).then(() => { const sh = p.show || 'exams', note = { exams: ['bi-clipboard-check', 'الشاشة تعرض لوحة الامتحانات طوال الوقت'], both: ['bi-arrow-left-right', 'الشاشة تعرض لوحة الامتحانات دقيقة، ثم المحاضرات دقيقة، بالتناوب (هذه لوحة الامتحانات)'], lectures: ['bi-easel', 'الشاشة تعرض الجدول الدراسي (المحاضرات) كالمعتاد؛ لوحة الامتحانات لا تظهر'] }[sh];
+        it.querySelector('.pp-iprev').innerHTML = `<div class="alert alert-secondary py-1 px-2 small mb-2"><i class="bi ${note[0]}"></i> ${note[1]}</div>` + PP.mock({ title: label(p.screens.find(k => !k.startsWith('g:') && k !== '*') || BLDS[0]), p: Object.assign({}, p, { status: 'live' }), now: U.amman() }); requestAnimationFrame(() => { const m = it.querySelector('.pp-iprev .pp-mock'); if (m) PP.fitBoard(m); }); }); return; }
       if (x === 'prev') { const pv = it.querySelector('.pp-iprev'); pv.innerHTML = pv.innerHTML ? '' : PP.mock({ title: label(p.screens.find(k => !k.startsWith('g:') && k !== '*') || BLDS[0]), p: Object.assign({}, p, { status: 'live' }), img: p.image, now: U.amman() }); return; }
       if (x === 'edit') { edit = p.id; draft = JSON.parse(JSON.stringify(Object.assign(blank(p.type), p))); img = null; tab = 'new'; render(); return; }
       if ((x === 'delete' || x === 'withdraw') && !b.dataset.sure) { b.dataset.sure = 1; b.innerHTML = '<i class="bi bi-exclamation-triangle"></i> تأكيد؟'; return; }
+      if (x === 'exm' && b.classList.contains('on')) return;
+      if (x === 'extexts') { const v = k => it.querySelector(`[data-x="${k}"]`).value.trim(); return act(b, 'extexts', { id: p.id, help: v('help'), go: v('go'), tips: v('tip').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 8), soon: v('soon') }, 'نصوص لوحة ' + nm); }
+      if (x === 'exm') { const t = { exams: 'الامتحانات', both: 'الامتحانات والمحاضرات بالتناوب', lectures: 'المحاضرات' }[b.dataset.v]; return act(b, 'exmode', { id: p.id, show: b.dataset.v }, 'عرض ' + t + ' على ' + nm); }
       const map = { ok: ['review', { ids: [p.id], ok: true, note }, 'موافقة على ' + nm], no: ['review', { ids: [p.id], ok: false, note }, 'رفض ' + nm], stop: ['stop', { id: p.id }, 'إيقاف ' + nm],
         resume: ['resume', { id: p.id }, 'استئناف ' + nm], pin: ['pin', { id: p.id, on: !p.pin }, (p.pin ? 'إلغاء تثبيت ' : 'تثبيت ') + nm], withdraw: ['withdraw', { id: p.id }, 'سحب ' + nm], delete: ['delete', { id: p.id }, 'حذف ' + nm] }[x];
       act(b, ...map);
@@ -628,8 +658,13 @@
         <input name="p2" class="form-control" dir="ltr" required placeholder="أعد كتابتها" autocomplete="new-password">
         <div id="pp-msg"></div><button class="btn btn-maroon">حفظ كلمة المرور</button></div></form></div>
       ${isAdmin() ? `<div class="col-lg-6"><form class="card" id="pp-tk"><div class="card-body d-grid gap-2"><h6 class="fw-bold mb-0"><i class="bi bi-github"></i> مفتاح النشر</h6>
-        <p class="small text-muted mb-0">آخر تجديد: ${ACC.tok && ACC.tok.at ? U.numDate(ACC.tok.at) : '—'}. صلاحيته سنة؛ جدّده قبل انتهائه (نفس خطوات الإعداد: هذا المستودع فقط، ثم Add permissions ← Actions: Read and write). التجديد هنا يكفي لكل الحسابات.</p>
-        <input name="tok" class="form-control" dir="ltr" placeholder="github_pat_…" required><button class="btn btn-outline-dark">تجديد المفتاح</button></div></form></div>` : ''}</div>`;
+        <p class="small mb-0">آخر تجديد: <b>${ACC.tok && ACC.tok.at ? U.numDate(ACC.tok.at) : '—'}</b> · ينتهي: <b>${tokExp() ? U.numDate(tokExp()) : ACC.tok && ACC.tok.exp === 'none' ? 'لا ينتهي' : 'غير مسجَّل (جدّده من هنا ليُسجَّل)'}</b></p>
+        <ol class="small mb-0 ps-3"><li>افتح <a href="${TOKLINK}" target="_blank" rel="noopener"><b>إنشاء مفتاح GitHub جاهز</b></a> (بحساب marafah): الاسم والصلاحية ومدة «بلا انتهاء» معبّأة.</li>
+          <li>تأكد أن <b>Expiration</b> = <b>No expiration</b>، وفي <b>Repository access</b> اختر <b>Only select repositories</b> ← <b>uopstaff</b>، وفي Permissions: <b>Actions: Read and write</b> فقط.</li>
+          <li><b>Generate token</b>، انسخه والصقه هنا. التجديد هنا يكفي لكل الحسابات.</li></ol>
+        <input name="tok" class="form-control" dir="ltr" placeholder="github_pat_…" required>
+        <label class="small">مدة صلاحيته كما اخترتها في GitHub <select name="exp" class="form-select form-select-sm"><option value="">بلا انتهاء (No expiration) — موصى به</option><option value="366">سنة</option><option value="90">90 يوماً</option><option value="60">60 يوماً</option><option value="30">30 يوماً</option><option value="7">7 أيام</option></select></label>
+        <button class="btn btn-outline-dark">تجديد المفتاح</button></div></form></div>` : ''}</div>`;
     const f = $('#pp-pw');
     $('#pp-gen').onclick = () => { f.p.value = f.p2.value = newPassword(); };
     f.onsubmit = async e => {
@@ -641,7 +676,8 @@
     if ($('#pp-tk')) $('#pp-tk').onsubmit = async e => {
       e.preventDefault();
       const t = e.target.tok.value.trim(), btn = e.target.querySelector('button'); busy(btn, true);
-      try { const tok = await enc(await aesRaw(S.tk), TE.encode(t)); await send('token', { tok }, 'تجديد مفتاح النشر', { tok: t }); S.tok = t; render(); } catch (e2) { busy(btn, false); say(errText(e2)); }
+      const days = +e.target.exp.value, exp = days ? new Date(Date.now() + days * 864e5).toISOString().slice(0, 10) : 'none';
+      try { const tok = await enc(await aesRaw(S.tk), TE.encode(t)); await send('token', { tok, exp }, 'تجديد مفتاح النشر', { tok: t }); S.tok = t; ACC.tok = Object.assign({}, ACC.tok, { exp, at: new Date().toISOString() }); render(); } catch (e2) { busy(btn, false); say(errText(e2)); }
     };
   }
 
@@ -652,6 +688,11 @@
     .pp-top { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .75rem; flex-wrap: wrap; }
     .pp-tabs { gap: .25rem; flex-wrap: wrap; } .pp-tabs .nav-link { padding: .35rem .7rem; font-size: .92rem; } .pp-tabs .nav-link.active { background: #901d23; }
     .pp-waitbar { background: #fff8e6; border: 1px solid #f5d38a; border-radius: 10px; padding: .45rem .75rem; margin-bottom: .6rem; font-size: .9rem; }
+    .pp-exm { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin: .4rem 0; padding: .45rem .6rem; background: #fbf0f0; border-radius: 10px; } .pp-exm > small { margin-inline-end: .3rem; }
+    .pp-exh { display: grid; gap: .35rem; flex-basis: 100%; margin-top: .5rem; padding-top: .5rem; border-top: 1px solid #ecd5d6; max-width: 40rem; } .pp-exh label { display: grid; gap: .15rem; }
+    .pp-exh label.pp-exs { display: flex; align-items: center; gap: .4rem; } .pp-exs input { width: 5rem; }
+    .pp-exm .btn { border: 1.5px solid #c9ced3; background: #fff; color: #1f2a30; } .pp-exm .btn:hover { border-color: #901d23; color: #901d23; }
+    .pp-exm .btn.on { background: #901d23; border-color: #901d23; color: #fff; font-weight: 700; cursor: default; } .pp-exm .btn.on small { opacity: .85; }
     .pp-types { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .5rem; }
     .pp-types label { border: 1.5px solid var(--bs-border-color); border-radius: 12px; padding: .5rem .6rem; cursor: pointer; display: grid; gap: .1rem; }
     .pp-types label.on { border-color: #901d23; background: #fbf0f0; } .pp-types input { display: none; } .pp-types i { font-size: 1.3rem; color: #901d23; }
@@ -677,10 +718,16 @@
     .pp-exs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 1rem; }
     .pp-demo { display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap; background: #fff3cd; border: 2px dashed #d39e00; border-radius: 12px; padding: .6rem .9rem; margin-bottom: .8rem; }
   </style>`);
-  Promise.all([noCache('data/screens/accounts.json'), noCache('data/screen_posts.json'), U.getJSON('data/timetable.json')]).then(([a, d, tt]) => {
+  // the timetable (1.2 MB) only gives the buildings' names: when it cannot be had, they come from the screens' own data
+  const ttOr = () => U.getJSON('data/timetable.json').catch(() => U.getJSON('data/timetable.json')).catch(() => null);
+  function start() {
+  app.innerHTML = '<div class="text-center text-muted py-5"><div class="spinner-border spinner-border-sm"></div> يُحمَّل…</div>';
+  Promise.all([noCache('data/screens/accounts.json'), noCache('data/screen_posts.json'), ttOr()]).then(([a, d, tt]) => {
     ACC = a; DATA = d || { posts: [], settings: { default: {}, screens: {} }, alert: null };
-    BLDS = [...new Set(tt.sections.map(s => s.building).filter(b => b && !/^-+$/.test(b)))].sort((x, y) => x.localeCompare(y, 'ar'));
-    U.setDays(tt.days);
+    const fromData = () => [...Object.values((a && a.users) || {}).flatMap(x => x.screens || []), ...(DATA.posts || []).flatMap(p => p.screens || []), ...Object.keys((DATA.settings || {}).screens || {})]
+      .filter(k => k && k !== '*' && !k.startsWith('g:') && !PP.LABEL[k]);
+    BLDS = [...new Set(tt ? tt.sections.map(s => s.building).filter(b => b && !/^-+$/.test(b)) : fromData())].sort((x, y) => x.localeCompare(y, 'ar'));
+    if (tt) U.setDays(tt.days);
     const up = $('#pg-updated'); if (up) up.textContent = DEMO ? 'وضع التجربة: لا يُنشر شيء' : 'تُنشر الإعلانات بعد موافقة مسؤول الموقع';
     if (DEMO) {
       DS = BLDS.find(b => /الهندسة/.test(b)) || BLDS[0];
@@ -689,5 +736,13 @@
       S = { u: 'demo', a: ACC.users.demo, demo: true };
     }
     render();
-  }).catch(e => { app.innerHTML = `<div class="alert alert-danger mt-3">تعذّر التحميل (${esc(e.message)}).</div>`; });
+  }).catch(e => {
+    const net = /fetch|network|load failed/i.test(e.message);
+    app.innerHTML = `<div class="alert alert-danger mt-3"><b>تعذّر تحميل بيانات الإعلانات</b> (${esc(e.message)}).
+      ${net ? '<div class="small mt-1">هذا انقطاع في الاتصال بين هذا الجهاز والموقع (شبكة بطيئة أو تحجب marafah.github.io)، لا خلل في الإعلانات نفسها. جرّب مرة أخرى، أو من شبكة أخرى.</div>' : ''}
+      <button class="btn btn-sm btn-maroon mt-2" id="pp-retry"><i class="bi bi-arrow-clockwise"></i> إعادة المحاولة</button></div>`;
+    app.querySelector('#pp-retry').onclick = start;
+  });
+  }
+  start();
 })();

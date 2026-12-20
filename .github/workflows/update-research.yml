@@ -1,6 +1,6 @@
 name: Update research data
 
-# Weekly refresh of data/research/*.json (the research pages).
+# Refresh of data/research/*.json (the research pages): light Sunday to Thursday nights, full on Friday and Saturday (see «schedule»).
 # Optional repository secrets (Settings → Secrets and variables → Actions):
 #   SCOPUS_API_KEY    Elsevier API key from https://dev.elsevier.com (Scopus author metrics + university documents)
 #   SCOPUS_INSTTOKEN  institutional token, only if Elsevier gave you one
@@ -9,7 +9,12 @@ name: Update research data
 #   WOS_API_KEY       free Web of Science Starter API key (developer.clarivate.com, Free Institutional Member plan)
 on:
   schedule:
-    - cron: '17 1 * * 0'        # Sundays 04:17 Amman time
+    # light, 02:23 Amman, Sunday to Thursday: researcher profiles from the university, OpenAlex, funded projects,
+    # integrity and Google Scholar for the 40 researchers read longest ago; no Scopus quota is spent
+    - cron: '23 23 * * 0-3,6'
+    # full, Friday and Saturday 01:37 Amman (the weekend: the campus computer is free): also Scopus metrics and
+    # documents, the Jordanian universities and Jordan-wide citations
+    - cron: '37 22 * * 4,5'
   workflow_dispatch:
     inputs:
       only:
@@ -33,18 +38,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  update:
-    runs-on: ubuntu-latest
+  fetch:
     timeout-minutes: 300
+    # read on the computer inside the university (self-hosted runner «uop-campus»): the university's servers refuse
+    # cloud machines since 10/12/2026 (scripts/campus/README.md). It only reads; GitHub's machine commits.
+    runs-on: [self-hosted, uop-campus]
+    permissions:
+      contents: read
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: cmd
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - run: pip install requests
-
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - run: py -3.12 -m pip install --user -q --disable-pip-version-check requests==2.34.2
+      - run: py -3.12 scripts/campus/snap.py save
       - name: Build research data
         env:
           OPENALEX_MAILTO: mohammad.arafah@uop.edu.jo
@@ -53,17 +63,37 @@ jobs:
           SCOPUS_INSTTOKEN: ${{ secrets.SCOPUS_INSTTOKEN }}
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           WOS_API_KEY: ${{ secrets.WOS_API_KEY }}
-          SCHOLAR: ${{ github.event_name == 'push' && '0' || '1' }}
-          QUICK: ${{ github.event_name == 'push' && '1' || '0' }}   # an upload rebuilds quickly; the heavy Scopus steps run weekly   # quick rebuild after an upload; Scholar is refreshed weekly
+          SCHOLAR: ${{ github.event_name == 'push' && '0' || '1' }}   # an upload: no Scholar
+          # the «only» input reaches the shell as data, never as code (it used to be pasted into the command itself)
+          ONLY: ${{ github.event.inputs.only }}
+          # quick: an upload, or the nightly run; full: the Friday run and «Run workflow» by hand
+          QUICK: ${{ (github.event_name == 'push' || github.event.schedule == '23 23 * * 0-3,6') && '1' || '0' }}
+        # a single-researcher run is for checking a match: nothing is sent back. «only» is read by Python from the
+        # environment, never pasted into the command (no injection through the input)
         run: |
-          if [ -n "${{ github.event.inputs.only }}" ]; then
-            echo "Single-researcher runs are for checking a match; the published data is not changed."
-            python scripts/update_research.py --only "${{ github.event.inputs.only }}"
-            git checkout -- data/research || true
-          else
-            python scripts/update_research.py
-          fi
+          py -3.12 -c "import os, subprocess, sys; o = os.environ.get('ONLY', ''); sys.exit(subprocess.call([sys.executable, 'scripts/update_research.py'] + (['--only', o] if o else [])))"
 
+      - if: github.event.inputs.only == '' || github.event.inputs.only == null
+        run: py -3.12 scripts/campus/snap.py diff campus-out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: campus-data
+          path: campus-out
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 2
+
+  commit:
+    needs: fetch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        continue-on-error: true   # nothing changed on campus
+        with:
+          name: campus-data
+          path: .
+      - run: python3 scripts/campus/snap.py apply
       - name: Commit
         run: |
           git config user.name  "github-actions[bot]"

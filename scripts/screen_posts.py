@@ -37,6 +37,7 @@ DIR = os.path.join(ROOT, "data", "screens")
 ACCOUNTS = os.path.join(DIR, "accounts.json")
 LOG = os.path.join(DIR, "log.json")
 MEDIA = os.path.join(DIR, "media")
+EXAMS = os.path.join(DIR, "exams")
 TIMETABLE = os.path.join(ROOT, "data", "timetable.json")
 TMP = os.environ.get("RUNNER_TEMP") or "/tmp"
 NOTIFY = os.path.join(TMP, "screen_notify.json")
@@ -285,6 +286,8 @@ def apply(req, posts, accs, log):
             raise Refused("طلب مكرر")
         if action != "init" and not acc.get("active", True):
             raise Refused("الحساب موقوف")
+        if action == "exmode" and isinstance(d, dict):
+            d = dict(d, _ts=ts)   # when it was clicked: requests can run side by side, the last click wins
         msg = do(action, d, user, acc, posts, accs)
         entry.update(ok=True, **msg)
     except Refused as e:
@@ -292,6 +295,14 @@ def apply(req, posts, accs, log):
     log["log"].insert(0, entry)
     del log["log"][600:]
     return entry
+
+
+def ex_may(p, acc, user):
+    """an exam timetable is run by its owner, the admins, and any account allowed to post on all of its screens"""
+    if p.get("type") != "exams":
+        raise Refused("ليس جدول امتحانات")
+    if not (p.get("owner") == user or acc.get("role") == "admin" or all(allowed(acc, s) for s in p.get("screens") or ["*"])):
+        raise Refused("لا صلاحية لحسابك على هذه الشاشة")
 
 
 def need_admin(acc):
@@ -341,10 +352,14 @@ def keyparts(pub, box):
     return {"x": pub["x"], "y": pub["y"]}, {"salt": box["salt"], "iv": box["iv"], "ct": box["ct"]}
 
 
-def tokbox(t):
+def tokbox(t, exp=None):
     if not isinstance(t, dict) or len(b64d(t.get("iv", ""))) != 12 or not 20 < len(b64d(t.get("ct", ""))) < 600:
         raise Refused("مفتاح النشر غير صالح")
-    return {"iv": t["iv"], "ct": t["ct"], "at": iso_now()}
+    box = {"iv": t["iv"], "ct": t["ct"], "at": iso_now()}
+    # when the key stops working, as the admin chose it on GitHub (none = never): the page warns 14 days before
+    if exp == "none" or (exp and re.match(r"^\d{4}-\d{2}-\d{2}$", str(exp))):
+        box["exp"] = exp
+    return box
 
 
 def do(action, d, user, acc, posts, accs):
@@ -355,7 +370,7 @@ def do(action, d, user, acc, posts, accs):
              "trusted": True, "max": 30, "maxDays": 365, "active": True, "created": iso_now(), "by": user}
         a["pub"], a["box"] = keyparts((d.get("account") or {}).get("pub"), (d.get("account") or {}).get("box"))
         users[user] = a
-        accs["tok"] = tokbox(d.get("tok"))
+        accs["tok"] = tokbox(d.get("tok"), d.get("exp"))
         return {"note": "إعداد أول حساب مسؤول"}
 
     if action == "submit":
@@ -421,6 +436,8 @@ def do(action, d, user, acc, posts, accs):
         p = find(posts, d.get("id"))
         if action == "stop" and p.get("owner") == user:
             pass  # the owner may stop their own post at any time
+        elif action == "resume" and p.get("owner") == user and (p.get("review") or {}).get("by") == user:
+            pass  # ... and put it back when they stopped it themselves (not when the admin did)
         else:
             need_admin(acc)
         if action == "stop":
@@ -434,6 +451,33 @@ def do(action, d, user, acc, posts, accs):
             remove(posts, p)
             notify({"op": "close", "id": p["id"], "note": "حُذف"})
         return {"id": p["id"]}
+
+    if action == "exmode":   # what the screen shows while an exam timetable post is live
+        p = find(posts, d.get("id"))
+        ex_may(p, acc, user)
+        if d.get("show") not in ("exams", "both", "lectures"):
+            raise Refused("خيار غير معروف")
+        ts = int(d.get("_ts") or 0)
+        if ts and ts < int(p.get("showTs") or 0):
+            return {"id": p["id"], "note": "طلب أقدم من آخر اختيار؛ بقي الاختيار الأحدث"}
+        p["show"], p["showTs"], p["updated"] = d["show"], ts, iso_now()
+        return {"id": p["id"], "note": {"exams": "الشاشة: الامتحانات", "both": "الشاشة: الامتحانات والمحاضرات بالتناوب", "lectures": "الشاشة: المحاضرات"}[d["show"]]}
+
+    if action in ("exhelp", "extexts"):   # the board's texts: help line, the alert before an exam and when it starts, the tip line
+        p = find(posts, d.get("id"))
+        ex_may(p, acc, user)
+        p["help"] = text(d.get("help"), 140, what="سطر المساعدة")
+        if action == "extexts":
+            p["go"] = text(d.get("go"), 40, what="نص التنبيه")
+            tips = d.get("tips") if isinstance(d.get("tips"), list) else str(d.get("tip") or "").split("\n")
+            p["tips"] = [t for t in (text(x, 90, what="التعليمة") for x in tips[:8]) if t]
+            p.pop("tip", None)
+            try:
+                p["soon"] = max(0, min(60, int(d.get("soon") if d.get("soon") not in (None, "") else 15)))
+            except (TypeError, ValueError):
+                raise Refused("دقائق التنبيه: رقم من 0 إلى 60")
+        p["updated"] = iso_now()
+        return {"id": p["id"], "note": "نصوص لوحة الامتحانات"}
 
     if action == "settings":
         need_admin(acc)
@@ -508,8 +552,9 @@ def do(action, d, user, acc, posts, accs):
 
     if action == "token":
         need_admin(acc)
-        accs["tok"] = tokbox(d.get("tok"))
-        return {"note": "تجديد مفتاح النشر"}
+        accs["tok"] = tokbox(d.get("tok"), d.get("exp"))
+        e = accs["tok"].get("exp")
+        return {"note": "تجديد مفتاح النشر" + (" (بلا انتهاء)" if e == "none" else " حتى " + e if e else "")}
 
     raise Refused("إجراء غير معروف")
 
@@ -522,10 +567,20 @@ def drop_media(path):
             pass
 
 
+def drop_exams(path):
+    if re.match(r"^data/screens/exams/[A-Za-z0-9._-]+\.json$", path or ""):
+        try:
+            os.remove(os.path.join(ROOT, path))
+        except FileNotFoundError:
+            pass
+
+
 def remove(posts, p):
     posts["posts"].remove(p)
     if p.get("image"):
         drop_media(p["image"])
+    if p.get("file"):
+        drop_exams(p["file"])
 
 
 def prune(posts):
@@ -539,6 +594,12 @@ def prune(posts):
         for f in os.listdir(MEDIA):
             if f"data/screens/media/{f}" not in used:
                 os.remove(os.path.join(MEDIA, f))
+    # the timetables of «exams» posts (put up by the site admin; a request can never write one)
+    used = {p.get("file") for p in posts["posts"]}
+    if os.path.isdir(EXAMS):
+        for f in os.listdir(EXAMS):
+            if f"data/screens/exams/{f}" not in used:
+                os.remove(os.path.join(EXAMS, f))
     if posts.get("alert") and posts["alert"].get("until", "9") < iso_now():
         posts["alert"] = None
 

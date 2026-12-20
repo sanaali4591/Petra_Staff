@@ -392,6 +392,15 @@
   try { EQ = JSON.parse(localStorage.getItem(EQ_KEY) || '[]'); } catch (e) { EQ = []; }
   const saveEq = () => { try { localStorage.setItem(EQ_KEY, JSON.stringify(EQ)); } catch (e) { /* storage unavailable */ } };
   const ttTerm = () => termCode(TT && TT.term);
+  // «إجبارية متاحة وغير مطروحة»: required courses of the student's plan whose prerequisites are done (he may register them)
+  // with no section in the timetable shown (the semester chosen in the tab bar). Only for a student expected to graduate is
+  // that a matter to act on (a section opened, or private study with the dean's approval); for the others it is to know.
+  const RNO = {
+    head: 'إجبارية متاحة وغير مطروحة',
+    tip: () => `مواد إجبارية في خطة الطالب أنهى متطلباتها السابقة فيحق له تسجيلها، لكن لا شعبة لها في جدول ${TT.term}.\nبالأحمر: الطالب متوقع تخرجه، فالمادة تحتاج إجراءً (طلب فتح شعبة، أو دراسة خاصة بموافقة العميد).\nبالرمادي: للعلم فقط، يمكن تأجيلها إلى فصل تُطرح فيه.\nالفصل المقارَن به يُختار من قائمة «الفصل الدراسي» في شريط التبويبات.`,
+    chip: (c, act) => `<span class="fb ${act ? 'no' : 'mute'} adv-rno-c" title="${esc(c.name || '')}"><b dir="ltr">${esc(c.code)}</b><span class="nm">${esc(c.name || '')}</span></span>`,
+    text: list => list.map(c => `${c.code} ${c.name || ''}`.trim()).join('، '),
+  };
   const nm = c => NAMES[c] || '';
   // names read from old plan files sometimes carry broken letters (\uFFFD): repair each word from the words of the official course names
   let VOCAB = null;
@@ -414,6 +423,7 @@
   .adv-tabs button em { font-style:normal; font-size:.78rem; background:#f3f1ea; color:#3b4048; border-radius:99px; padding:1px 8px; margin-inline-start:4px; } .adv-tabs button.on em { background:#901d23; color:#fff; }
   .adv-tabs .adv-add { margin-inline-start:auto; background:#901d23; color:#fff; border-radius:10px 10px 0 0; } .adv-tabs .adv-add:hover { color:#fff; background:#7a171d; } .adv-tabs button.adv-add.on, .adv-tabs button.adv-add.on i { color:#fff; border-bottom-color:#5b0f14; }
   .adv-tabs .adv-ref { padding:9px 10px; color:#3b4048; }
+  .adv-tabs .adv-term { width:auto; field-sizing:content; align-self:center; margin:0 6px 4px; font-weight:700; color:#3b4048; }
   .adv-drop { border:2px dashed #c9bfa6; border-radius:14px; background:#fffdf7; padding:26px 16px; text-align:center; cursor:pointer; color:#1f2328; }
   .adv-drop.over { background:#f7efe0; border-color:#901d23; }
   .adv-drop i { font-size:2rem; color:#901d23; }
@@ -638,6 +648,12 @@
   .dt-e { color:#111; font-size:.9rem; padding:4px 0; }
   .dt-al { margin-top:10px; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:8px 10px; color:#7f1d1d; font-size:.9rem; display:grid; gap:4px; }
   .dt-al b { font-weight:700 !important; }
+  .dt-al.info { background:#f6f7f9; border-color:#dde1e6; color:#374151; } .dt-al small { color:inherit; opacity:.85; }
+  .fb.mute { background:#f3f4f6; color:#4b5563; border-color:#d1d5db; }
+  .adv-rno small.adv-rno-t { display:block; font-weight:400; font-size:.75rem; color:#6b7280; } .adv-rno .bi { font-size:.8rem; color:#6b7280; }
+  .adv-rno-l { display:flex; flex-direction:column; align-items:flex-start; gap:3px; }
+  .adv-rno-h { font-size:.74rem; font-weight:700; color:#b42318; } .adv-rno-h.mute { color:#6b7280; font-weight:400; }
+  .adv-rno-c { gap:6px; } .adv-rno-c .nm { max-width:14rem; overflow:hidden; text-overflow:ellipsis; }
   .dt-tl { list-style:none; margin:0; padding:0 18px 0 0; position:relative; } .dt-tl::before { content:''; position:absolute; inset-block:6px; right:5px; width:2px; background:#d9d3c3; }
   .dt-tl li { position:relative; display:grid; grid-template-columns:10.5em auto; justify-items:start; gap:10px; align-items:center; padding:5px 0; font-size:.92rem; color:#111; }
   .dt-tl li::before { content:''; position:absolute; right:-17px; width:10px; height:10px; border-radius:50%; background:#fff; border:2px solid #0f766e; }
@@ -1243,7 +1259,7 @@
           <small class="adv-src">${G.length ? 'تُعلَّم مواد الخطة الاسترشادية قبل هذا الفصل مجتازةً، وعدّلها بعد ذلك.' : 'لا خطة استرشادية مقروءة لهذا التخصص: علّم المواد يدوياً.'}</small></label></div>
       ${pl ? `<hr class="adv-hr"><h3 class="adv-step"><span>3</span> حدّد المواد المجتازة <small class="adv-src">${nDone} مادة · ${hDone} ساعة من ${pl.total}</small></h3>
         <div class="adv-pick-g">${pl.groups.filter(g => g.courses.length).map(g => `<fieldset><legend>${esc(g.name)} <small>${g.required_hours ?? ''} س</small></legend>
-          ${g.courses.map(c => `<label class="adv-pick"><input type="checkbox" data-mc="${c.code}" ${M.done[c.code] ? 'checked' : ''}><code>${c.code}</code> ${esc(c.name)} <small>${c.hours} س</small></label>`).join('')}</fieldset>`).join('')}</div>
+          ${g.courses.map(c => `<label class="adv-pick"><input type="checkbox" data-mc="${esc(c.code)}" ${M.done[c.code] ? 'checked' : ''}><code>${esc(c.code)}</code> ${esc(c.name)} <small>${esc(c.hours)} س</small></label>`).join('')}</fieldset>`).join('')}</div>
         <div class="d-flex flex-wrap gap-2 mt-3"><button type="button" class="btn btn-maroon" id="mn-save"><i class="bi bi-check2-circle"></i> حفظ الطالب</button><span class="adv-src align-self-center">المتطلبات السابقة من الخطة الاسترشادية للقسم، والمطروح من الجدول الدراسي.</span></div>
         <div id="mn-msg" class="mt-2"></div>` : ''}`;
   }
@@ -1315,9 +1331,10 @@
       return `<tr class="adv-det"><td colspan="12"><div class="dt">
         <section class="dt-c"><h4><i class="bi bi-diagram-3-fill ic-b"></i> مجموعات المتطلبات <span class="fb ok ms-auto">${done} من ${gs.length} مكتملة</span></h4>${gs.map(gRow).join('')}</section>
         <section class="dt-c"><h4><i class="bi bi-journal-check ic-g"></i> يحق له تسجيلها الآن <span class="fb sec ms-auto">${r.ready.length} مادة</span></h4>
-          ${r.ready.slice(0, 10).map(c => `<div class="dt-i"><span class="fb code">${c.code}</span><span class="dt-in">${esc(c.name || nm(c.code))}</span>${cStat(c)}</div>`).join('') || '<div class="dt-e">لا مواد متاحة الآن</div>'}
+          ${r.ready.slice(0, 10).map(c => `<div class="dt-i"><span class="fb code">${esc(c.code)}</span><span class="dt-in">${esc(c.name || nm(c.code))}</span>${cStat(c)}</div>`).join('') || '<div class="dt-e">لا مواد متاحة الآن</div>'}
           ${r.ready.length > 10 ? `<div class="dt-e">و${r.ready.length - 10} مادة أخرى في «التحليل الكامل»</div>` : ''}
-          ${r.reqNotOff.length ? `<div class="dt-al"><b><i class="bi bi-exclamation-triangle-fill"></i> إجبارية غير مطروحة هذا الفصل</b>${r.reqNotOff.map(c => `<div><span class="fb code">${c.code}</span> ${esc(c.name)}</div>`).join('')}</div>` : ''}</section>
+          ${r.reqNotOff.length ? `<div class="dt-al ${r.lim.grad ? '' : 'info'}"><b><i class="bi ${r.lim.grad ? 'bi-exclamation-triangle-fill' : 'bi-info-circle-fill'}"></i> إجبارية يحق له تسجيلها وغير مطروحة في ${esc(TT.term)}</b>${r.reqNotOff.map(c => `<div><span class="fb code">${c.code}</span> ${esc(c.name)}</div>`).join('')}
+            <small>${r.lim.grad ? 'الطالب متوقع تخرجه: تواصل مع القسم لفتح شعبة، أو لتدريسها دراسةً خاصة بموافقة العميد.' : 'للعلم: الطالب غير متوقع تخرجه في هذا الفصل، فيمكن تأجيلها إلى فصل تُطرح فيه.'}</small></div>` : ''}</section>
         <section class="dt-c"><h4><i class="bi bi-signpost-split-fill ic-t"></i> مسار التخرج المنتظم <span class="fb hrs ms-auto">18 س للفصل</span></h4>
           ${r.path && r.path.terms.length ? `<ol class="dt-tl">${r.path.terms.map(t => `<li><span>${esc(termName(t.term))}</span><span class="fb hrs">${t.hours} س</span></li>`).join('')}<li class="end"><span><i class="bi bi-mortarboard-fill"></i> التخرج المتوقع</span><span class="fb ok">${esc(termName(r.path.end))}</span></li></ol><div class="dt-e mt-1">المجموع: ${r.path.terms.reduce((a, t) => a + t.hours, 0)} ساعة في ${r.path.terms.length} فصول</div>` : '<div class="dt-e">—</div>'}
           ${(s.warn || []).length ? `<div class="dt-al">⚠ ${esc(s.warn.join('، '))}</div>` : ''}</section>
@@ -1330,8 +1347,8 @@
     LAST = { show, rows, D };
     if (st.view === 'demand') return demandHtml(D);
     return `      <div class="adv-kpis">
-        ${[['all', rows.length, 'كل الطلبة', 'bi-people', ''], ['grad', cnt('grad'), 'متوقع تخرجهم', 'bi-mortarboard', 'g'], ['miss', cnt('miss'), 'إجبارية غير مطروحة', 'bi-exclamation-diamond', 'r'], ['warn', cnt('warn'), 'منذرون', 'bi-exclamation-octagon', 'r'], ['weak', cnt('weak'), 'متعثرون', 'bi-graph-down-arrow', 'y'], ['nogpa', cnt('nogpa'), 'طلبة جدد', 'bi-stars', '']]
-          .map(([k, v, l, ic, c]) => `<button type="button" class="adv-kpi ${c} ${f === k ? 'on' : ''}" data-bf="${k}" title="${({all:'كل الطلبة المضافين',grad:'متبقٍ لهم 21 ساعة أو أقل (13 في الصيفي)',miss:'تنقصهم مادة إجبارية غير مطروحة هذا الفصل',warn:'المعدل التراكمي أقل من 2.00 (المادة 12/أ)',weak:'نسبة إنجاز منخفضة أو رسوب حالي',nogpa:'طلبة جدد بلا معدل بعد'})[k] || ''}"><i class="bi ${ic}"></i><b>${v}</b><span>${l}</span></button>`).join('')}
+        ${[['all', rows.length, 'كل الطلبة', 'bi-people', ''], ['grad', cnt('grad'), 'متوقع تخرجهم', 'bi-mortarboard', 'g'], ['miss', cnt('miss'), 'إجبارية تعيق التخرج', 'bi-exclamation-diamond', 'r'], ['warn', cnt('warn'), 'منذرون', 'bi-exclamation-octagon', 'r'], ['weak', cnt('weak'), 'متعثرون', 'bi-graph-down-arrow', 'y'], ['nogpa', cnt('nogpa'), 'طلبة جدد', 'bi-stars', '']]
+          .map(([k, v, l, ic, c]) => `<button type="button" class="adv-kpi ${c} ${f === k ? 'on' : ''}" data-bf="${k}" title="${({all:'كل الطلبة المضافين',grad:'متبقٍ لهم 21 ساعة أو أقل (13 في الصيفي)',miss:`طلبة متوقع تخرجهم لهم مادة إجبارية يحق لهم تسجيلها وغير مطروحة في ${TT.term}: تحتاج إجراءً`,warn:'المعدل التراكمي أقل من 2.00 (المادة 12/أ)',weak:'نسبة إنجاز منخفضة أو رسوب حالي',nogpa:'طلبة جدد بلا معدل بعد'})[k] || ''}"><i class="bi ${ic}"></i><b>${v}</b><span>${l}</span></button>`).join('')}
         <div class="adv-kpi static"><i class="bi bi-bar-chart"></i><b>${avg}</b><span>متوسط المعدل</span></div></div>
       <div class="adv-card p-0"><div class="adv-tools no-print"><input type="search" class="form-control form-control-sm" id="adv-bq" placeholder="ابحث باسم الطالب أو رقمه…" value="${esc(st.bq || '')}">
           <select class="form-select form-select-sm" id="adv-bm"><option value="">كل التخصصات</option>${majors.map(m => `<option ${m === mj ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
@@ -1341,14 +1358,15 @@
           <button type="button" class="btn btn-sm btn-light border" id="adv-lprint2"><i class="bi bi-printer"></i> طباعة</button>
           <button type="button" class="btn btn-sm btn-light border" id="adv-trash"><i class="bi bi-trash"></i> المحذوفون${TRASH ? ` (${TRASH})` : ''}</button></div>
         ${SEL.size ? `<div class="adv-bulk no-print"><b>${SEL.size} محدد</b><button type="button" class="btn btn-sm btn-light border" id="adv-sel-bak"><i class="bi bi-download"></i> نسخة احتياطية</button><button type="button" class="btn btn-sm btn-light border" id="adv-sel-csv"><i class="bi bi-filetype-csv"></i> CSV</button><button type="button" class="btn btn-sm btn-light border" id="adv-sel-print"><i class="bi bi-printer"></i> طباعة</button><button type="button" class="btn btn-sm btn-outline-danger" id="adv-sel-del"><i class="bi bi-trash"></i> حذف المحدد</button><button type="button" class="btn btn-sm btn-link" id="adv-sel-none">إلغاء التحديد</button></div>` : ''}
-        <div class="table-responsive"><table class="adv-t adv-dash"><thead><tr><th class="no-print adv-cb"><input type="checkbox" id="adv-all" ${show.length && show.every(r => SEL.has(String(r.s.head.id))) ? 'checked' : ''} title="تحديد الكل"></th>${th('name', 'الطالب')}<th>التخصص</th>${th('gpa', 'المعدل')}${th('passed', 'مجتازة')}${th('rem', 'متبقية')}${th('pct', 'الإنجاز')}<th>مسجلة الآن</th>${th('grad', 'التخرج المتوقع')}<th>الحالة</th><th>إجبارية غير مطروحة</th><th class="no-print"></th></tr></thead><tbody>
+        <div class="table-responsive"><table class="adv-t adv-dash"><thead><tr><th class="no-print adv-cb"><input type="checkbox" id="adv-all" ${show.length && show.every(r => SEL.has(String(r.s.head.id))) ? 'checked' : ''} title="تحديد الكل"></th>${th('name', 'الطالب')}<th>التخصص</th>${th('gpa', 'المعدل')}${th('passed', 'مجتازة')}${th('rem', 'متبقية')}${th('pct', 'الإنجاز')}<th>مسجلة الآن</th>${th('grad', 'التخرج المتوقع')}<th>الحالة</th><th class="adv-rno" title="${esc(RNO.tip())}">${RNO.head} <i class="bi bi-info-circle"></i><small class="adv-rno-t">في ${esc(TT.term)}</small></th><th class="no-print"></th></tr></thead><tbody>
         ${show.map(r => { const s = r.s; return `<tr class="adv-row ${open === s.head.id ? 'open' : ''} ${SEL.has(String(s.head.id)) ? 'sel' : ''}" data-row="${esc(s.head.id)}"><td class="no-print adv-cb"><input type="checkbox" data-sel="${esc(s.head.id)}" ${SEL.has(String(s.head.id)) ? 'checked' : ''}></td><td class="bd-nm"><b>${esc(s.head.name || '')}</b><div class="adv-src"><span class="bd-id">${esc(s.head.id || '')}</span> · ${esc(s.level || '')}</div></td>
           <td><small>${esc(s.head.major || '')}</small><div class="adv-src">إصدار ${esc(s.version)}</div></td>
           <td>${s.gpa != null ? `<span class="bd-gpa ${s.gpa < 2 ? 'r' : s.gpa >= 3 ? 'g' : s.gpa < 2.5 ? 'y' : 'b'}">${s.gpa.toFixed(2)}</span>` : '<span class="fb sec">جديد</span>'}</td><td>${s.passedHours ?? ''}</td><td>${r.a0.remainingNow}</td>
           <td style="white-space:nowrap"><div class="adv-pct bd-p"><i class="${r.pct >= 75 ? 'g' : r.pct >= 40 ? 'b' : 'y'}" style="width:${r.pct}%"></i></div><small>${r.pct}%</small></td><td>${r.a0.current.size ? `<span class="fb reg">${r.a0.current.size} مواد · ${r.curH} س</span>` : '—'}</td>
           <td style="white-space:nowrap">${r.path && r.path.end ? `<i class="bi bi-mortarboard-fill ${r.lim.grad ? 'ic-g' : 'ic-t'}"></i> ${esc(termName(r.path.end))}` : '—'}</td>
           <td class="bd-st">${r.lim.grad ? '<span class="fb ok"><i class="bi bi-mortarboard-fill"></i> متوقع تخرجه</span>' : ''}${r.a.warned ? '<span class="fb no"><i class="bi bi-exclamation-octagon-fill"></i> منذر</span>' : ''}${r.weak ? '<span class="fb hrs"><i class="bi bi-graph-down-arrow"></i> متعثر</span>' : ''}${r.failedNow ? `<span class="fb day"><i class="bi bi-x-circle"></i> ${r.failedNow} لم ينجح بها</span>` : ''}${(s.warn || []).length ? '<span class="fb no">⚠ تنبيه</span>' : ''}${!r.lim.grad && !r.a.warned && !r.weak && !r.failedNow ? '<span class="fb ok"><i class="bi bi-check-circle-fill"></i> منتظم</span>' : ''}</td>
-          <td>${r.reqNotOff.map(c => `<span class="fb no" title="${esc(c.name)}">${c.code}</span>`).join(' ') || '—'}</td>
+          <td>${!r.reqNotOff.length ? '<span class="text-muted">—</span>'
+            : `<div class="adv-rno-l">${r.lim.grad ? '<span class="adv-rno-h"><i class="bi bi-exclamation-triangle-fill"></i> متوقع تخرجه: يحتاج إجراء</span>' : '<span class="adv-rno-h mute">للعلم</span>'}${r.reqNotOff.map(c => RNO.chip(c, r.lim.grad)).join('')}</div>`}</td>
           <td class="no-print"><button type="button" class="btn btn-sm btn-maroon" data-open="${esc(s.head.id)}">التحليل</button></td></tr>${open === s.head.id ? detail(r) : ''}`; }).join('') || '<tr><td colspan="12" class="text-center adv-src py-3">لا طلبة بهذا التصفية.</td></tr>'}</tbody></table></div></div>`;
   }
 
@@ -1359,7 +1377,7 @@
     ${['الاسم', 'التوقيع', 'التاريخ'].map(f => `<div style="display:flex;align-items:flex-end;gap:6px;margin-top:12px"><span style="white-space:nowrap;font-size:9pt">${f}:</span><span style="flex:1;border-bottom:1px dotted #000;height:1em;text-align:center;font-size:8.5pt;color:#555"></span></div>`).join('')}</div>`).join('')}</div>`;
   function advisorOf() { const c = {}; BOARD.forEach(s2 => { const a = (s2.head.advisor || '').trim(); if (a) c[a] = (c[a] || 0) + 1; }); return (Object.entries(c).sort((a, b) => b[1] - a[1])[0] || [''])[0]; }
   function printStudents(show, rows) {
-    const F = { all: 'كل الطلبة', grad: 'المتوقع تخرجهم', miss: 'تنقصهم إجبارية غير مطروحة', warn: 'المنذرون', weak: 'المتعثرون', nogpa: 'الجدد بلا معدل' };
+    const F = { all: 'كل الطلبة', grad: 'المتوقع تخرجهم', miss: 'متوقع تخرجهم وتنقصهم إجبارية غير مطروحة', warn: 'المنذرون', weak: 'المتعثرون', nogpa: 'الجدد بلا معدل' };
     // the advisor's faculty is the one most students belong to; a student from another faculty (e.g. a business-analytics student) is named with the count, not mixed into the title
     const fc = {}; show.forEach(r => { const f = r.s.head.faculty; if (f) fc[f] = (fc[f] || 0) + 1; });
     const fl = Object.entries(fc).sort((a, b) => b[1] - a[1]);
@@ -1369,10 +1387,10 @@
       filters: [['الفصل', TT.term], ['الطلبة', F[st.bf || 'all']], ...(st.bm ? [['التخصص', st.bm]] : []), ...(st.bq ? [['بحث', st.bq]] : []), ['العدد', `${show.length} من ${rows.length}`]],
       stats: [['طالباً', show.length], ['متوقع تخرجهم', show.filter(r => r.lim.grad).length], ['منذرون (معدل أقل من 2.00)', show.filter(r => r.a.warned).length], ['متعثرون', show.filter(r => r.weak).length],
         ['متوسط المعدل', (() => { const g = show.map(r => r.s.gpa).filter(x => x != null); return g.length ? (g.reduce((a, b) => a + b, 0) / g.length).toFixed(2) : '—'; })()]],
-      sections: [{ columns: ['#', 'الرقم الجامعي', 'اسم الطالب', 'التخصص', 'المستوى', 'المعدل', 'المجتازة', 'المتبقية', 'الإنجاز', 'المسجلة الآن', 'التخرج المتوقع', 'الحالة', 'إجبارية غير مطروحة'],
+      sections: [{ columns: ['#', 'الرقم الجامعي', 'اسم الطالب', 'التخصص', 'المستوى', 'المعدل', 'المجتازة', 'المتبقية', 'الإنجاز', 'المسجلة الآن', 'التخرج المتوقع', 'الحالة', `إجبارية متاحة وغير مطروحة (${TT.term})`],
         widths: ['3%', '8%', '15%', '13%', '7%', '5%', '5.5%', '5.5%', '5%', '7%', '8%', '9%', '9%'], numCols: [0, 5, 6, 7, 8],
         rows: show.map((r, i) => { const s2 = r.s; return [i + 1, s2.head.id, s2.head.name, `${s2.head.major || ''} (إصدار ${s2.version})`, s2.level || '—', s2.gpa != null ? s2.gpa.toFixed(2) : '—', s2.passedHours ?? '', r.a0.remainingNow, r.pct + '%',
-          r.a0.current.size ? `${r.a0.current.size} (${r.curH} س)` : '—', r.path && r.path.end ? termName(r.path.end) : '—', chips(r), r.reqNotOff.map(c => c.code).join('، ') || '—']; }) }],
+          r.a0.current.size ? `${r.a0.current.size} (${r.curH} س)` : '—', r.path && r.path.end ? termName(r.path.end) : '—', chips(r), r.reqNotOff.length ? (r.lim.grad ? 'يحتاج إجراء: ' : 'للعلم: ') + RNO.text(r.reqNotOff) : '—']; }) }],
       raw: SIGN(['المرشد الأكاديمي', 'رئيس القسم']),
       note: 'البيانات من «تحليل خطة الطالب» كما تطبعه بوابة الجامعة لكل طالب؛ «المتوقع تخرجه»: الساعات المتبقية بعد نجاح ما سجّله الآن لا تزيد على 21 ساعة (م 7/ب من تعليمات منح درجة البكالوريوس 2023)؛ «منذر»: معدل تراكمي أقل من 2.00 (م 12/أ)؛ التخرج المتوقع حسب المسار المنتظم 18 ساعة في الفصل الاعتيادي.' });
   }
@@ -1400,7 +1418,7 @@
       <div class="dm-f no-print">${[['all', 'كل المواد', 'bi-grid-3x3-gap-fill', 'b'], ['no', 'غير مطروحة الآن', 'bi-x-octagon-fill', 'r'], ['grad', 'يحتاجها متوقع تخرجهم', 'bi-mortarboard-fill', 'g'], ['req', 'إجبارية', 'bi-lock-fill', 'm']]
         .map(([k, l, ic, c]) => `<button type="button" class="dm-chip ${c} ${f === k ? 'on' : ''}" data-df="${k}"><i class="bi ${ic}"></i> ${l} <b>${cnt(k)}</b></button>`).join('')}</div>
       <div class="table-responsive"><table class="dm-t"><thead><tr><th>#</th><th>الرمز</th><th>المادة</th><th><i class="bi bi-people-fill"></i> يحق لهم</th><th><i class="bi bi-mortarboard-fill"></i> متوقع تخرجهم</th><th><i class="bi bi-lock-fill"></i> إجبارية لـ</th><th><i class="bi bi-calendar-week-fill"></i> هذا الفصل</th></tr></thead><tbody>
-      ${show.map((d, i) => `<tr><td class="n">${i + 1}</td><td class="dm2-c">${d.code}</td><td class="nm" style="white-space:nowrap">${esc(d.name)}</td>
+      ${show.map((d, i) => `<tr><td class="n">${i + 1}</td><td class="dm2-c">${esc(d.code)}</td><td class="nm" style="white-space:nowrap">${esc(d.name)}</td>
         <td style="white-space:nowrap">${(() => { const pc = Math.round(100 * d.n / max); return `<span class="dm2-bar"><i class="${pc >= 75 ? 'g' : pc >= 40 ? 'b' : 'y'}" style="width:${pc}%"></i></span> <b class="dm2-n">${d.n}</b>`; })()}</td>
         <td>${d.grad ? `<span class="fb ok"><i class="bi bi-mortarboard-fill"></i> ${d.grad}</span>` : '—'}</td>
         <td>${d.req ? `<span class="fb day"><i class="bi bi-lock-fill"></i> ${d.req}</span>` : '<span class="fb sec">اختيارية</span>'}</td>
@@ -1454,13 +1472,13 @@
               ${asyncL.map(m => `<tr><td><span class="fb day"><i class="bi bi-calendar-event"></i> ${esc(DAYN(m.d))}</span></td><td><i class="bi bi-laptop ic-t"></i> غير متزامن</td><td><span class="fb code">${m.x.code}</span></td><td>${esc(nm(m.x.code))}</td><td><span class="fb sec">ش ${esc(m.x.section)}</span></td><td><i class="bi bi-person-fill ic-b"></i> ${esc(U.shortName(m.x.instructor || '—'))}</td><td><i class="bi bi-door-open-fill ic-p"></i> افتراضية</td></tr>`).join('')}</tbody></table></div>`;
           else if (fv === 'week') view = sel.length ? `<div class="mt-1">${U.weekGrid(sel.flatMap(x => x.meetings.map(m => ({ day: m.day, start: live(m) ? m.start : '', end: m.end, title: x.code, line: nm(x.code), sub: `ش ${x.section}`, style: `background:${colour[x.code][1]};border-inline-start-color:${colour[x.code][0]}` }))), { compact: true, px: 135 })}</div>` : '';
           else if (fv === 'cards') view = `<div class="adv-cc">${courses.map(c => { const mine = sel.filter(x => x.code === (c.via || c.code));
-              return `<div class="adv-cci" style="--cc:${(colour[c.via || c.code] || ['#9ca3af'])[0]}"><div class="adv-cci-h"><span class="fb code">${c.code}</span><span class="fb hrs">${c.hours} س</span></div><b class="adv-cci-n">${esc(c.name)}</b>
+              return `<div class="adv-cci" style="--cc:${(colour[c.via || c.code] || ['#9ca3af'])[0]}"><div class="adv-cci-h"><span class="fb code">${esc(c.code)}</span><span class="fb hrs">${esc(c.hours)} س</span></div><b class="adv-cci-n">${esc(c.name)}</b>
                 ${mine.length ? mine.map(x => `<dl><dt><i class="bi bi-hash ic-p"></i>الشعبة</dt><dd><span class="fb ${x.activity === 'عملي' ? 'lab' : 'sec'}">ش ${esc(x.section)}${x.activity === 'عملي' ? ' · عملي' : ''}</span></dd><dt><i class="bi bi-clock ic-o"></i>المواعيد</dt><dd>${x.meetings.map(m => live(m) ? `${esc(DAYN(m.day))} <bdi dir="ltr">${m.start} – ${m.end}</bdi>` : `${esc(DAYN(m.day))} غير متزامن`).join('<br>')}</dd><dt><i class="bi bi-person-fill ic-b"></i>المدرس</dt><dd>${esc(U.shortName(x.instructor || '—'))}</dd><dt><i class="bi bi-door-open-fill ic-p"></i>القاعة</dt><dd>${esc(room(x))}</dd><dt><i class="bi bi-people-fill ic-g"></i>المقاعد</dt><dd>${isOpen(x) ? `<span class="fb ok"><i class="bi bi-check-circle-fill"></i> ${seats(x)} شاغر</span>` : '<span class="fb no"><i class="bi bi-x-circle-fill"></i> مغلقة</span>'}</dd></dl>`).join('')
                   : `<div class="mt-2"><span class="fb no"><i class="bi bi-x-octagon-fill"></i> ${offeredAs(c.code) ? 'تتعارض شعبها أو تتجاوز الساعات' : 'غير مطروحة هذا الفصل'}</span></div>`}</div>`; }).join('')}
               ${slots.map(c => `<div class="adv-cci" style="--cc:#9ca3af"><div class="adv-cci-h">${c.code ? `<span class="fb code">${esc(c.code)}</span>` : '<span class="fb sec">اختيار</span>'}<span class="fb hrs">${c.hours || ''} س</span></div><b class="adv-cci-n">${esc(c.name)}</b><div class="adv-src mt-2">يختارها الطالب من المجموعة</div></div>`).join('')}</div>`;
           else view = `<div class="table-responsive"><table class="adv-t"><thead><tr><th>الرمز</th><th>المادة</th><th>س</th>${SEC_TH}</tr></thead><tbody>
         ${courses.map(c => { const mine = sel.filter(x => x.code === (c.via || c.code));
-          return `<tr class="${mine.length ? '' : 'adv-x'}"><td><span class="fb code">${c.code}</span>${c.via ? `<div class="adv-src">برمز ${c.via}</div>` : ''}</td><td><b>${esc(c.name)}</b>${c.why[0][0] === 'retake' ? ' <span class="adv-chip retake">استدراكية</span>' : ''}</td><td><span class="fb hrs">${c.hours} س</span></td>${mine.length ? secTds(mine)
+          return `<tr class="${mine.length ? '' : 'adv-x'}"><td><span class="fb code">${esc(c.code)}</span>${c.via ? `<div class="adv-src">برمز ${esc(c.via)}</div>` : ''}</td><td><b>${esc(c.name)}</b>${c.why[0][0] === 'retake' ? ' <span class="adv-chip retake">استدراكية</span>' : ''}</td><td><span class="fb hrs">${esc(c.hours)} س</span></td>${mine.length ? secTds(mine)
             : `<td colspan="5">${offeredAs(c.code) ? '<span class="fb no"><i class="bi bi-exclamation-triangle-fill"></i> تتعارض شعبها أو تتجاوز الساعات</span>' : '<span class="fb no"><i class="bi bi-x-octagon-fill"></i> غير مطروحة هذا الفصل</span>'}</td>`}</tr>`; }).join('')}
         ${slots.map(c => `<tr><td>${c.code ? `<span class="fb code">${esc(c.code)}</span>` : '<span class="fb sec">اختيار</span>'}</td><td><b>${esc(c.name)}</b><div class="adv-src">يختارها الطالب من المجموعة</div></td><td><span class="fb hrs">${c.hours || ''} س</span></td><td colspan="5"><i class="bi bi-info-circle ic-b"></i> انظر المطروح منها في <a href="plans.html" target="_blank" rel="noopener">الخطط الدراسية</a></td></tr>`).join('')}</tbody></table></div>`;
           return nav + view;
@@ -1546,16 +1564,16 @@
     const card = c => { const e = descOf(c.code), sm = same[c.code] || [], eq = eqOf(c.code);
       const pl = c.plans ? [...c.plans] : (SP ? SP.plans.filter(p => p.groups.some(g => g.courses.some(x => x.code === c.code))).map(p => `${p.major} (${p.version})`) : []);
       return `<article class="dc">
-        <header><b class="sv-code">${c.code}</b><h4>${esc(c.name || NAMES[c.code] || '')}</h4>
+        <header><b class="sv-code">${esc(c.code)}</b><h4>${esc(c.name || NAMES[c.code] || '')}</h4>
           <div class="dc-b">${c.hours != null ? `<span class="fb hrs">${c.hours} س</span>` : ''}${c.kind ? `<span class="fb ${c.kind === 'required' ? 'day' : 'sec'}">${c.kind === 'required' ? 'إجبارية' : 'اختيارية'}</span>` : ''}${offB(c.code)}</div></header>
         ${c.group ? `<div class="dc-g"><i class="bi bi-diagram-3 ic-b"></i> ${esc(c.group)}</div>` : ''}
         ${e ? `<div class="dc-d">${e.pre ? `<div class="dc-pre"><i class="bi bi-link-45deg ic-o"></i> <b>متطلب سابق:</b> ${esc(e.pre)}</div>` : ''}
-            ${e.clean || e.ocr || e.ai || !(e.img || []).length ? `<p>${esc(e.text)}</p>` : e.img.map(n => `<img src="data/coursedesc/${n}" alt="وصف ${c.code}" loading="lazy">`).join('')}
+            ${e.clean || e.ocr || e.ai || !(e.img || []).length ? `<p>${esc(e.text)}</p>` : e.img.map(n => `<img src="data/coursedesc/${n}" alt="وصف ${esc(c.code)}" loading="lazy">`).join('')}
             <a class="dc-src" href="${esc(e.url)}${e.page ? '#page=' + e.page : ''}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-pdf ic-r"></i> ملف وصف المواد الرسمي${e.page ? ` · صفحة ${e.page}` : ''}</a></div>`
           : '<div class="dc-d dc-none"><i class="bi bi-info-circle"></i> لا وصف منشوراً لهذه المادة في ملفات «وصف المواد» للأقسام.</div>'}
         <footer>${pl.length ? `<div><i class="bi bi-journal-text ic-b"></i> <b>في الخطط:</b> ${pl.slice(0, 6).map(esc).join('، ')}${pl.length > 6 ? ` و${pl.length - 6} غيرها` : ''}</div>` : ''}
-          ${sm.length ? `<div><i class="bi bi-shuffle ic-p"></i> <b>الاسم نفسه برمز آخر:</b> ${sm.map(x => `<b class="sv-code">${x.code}</b>`).join(' · ')}</div>` : ''}
-          ${eq.length ? `<div><i class="bi bi-arrow-left-right ic-g"></i> <b>مكافئة لها:</b> ${eq.map(x => `<b class="sv-code">${x.code}</b> ${esc(nm(x.code))}`).join(' · ')}</div>` : ''}</footer></article>`; };
+          ${sm.length ? `<div><i class="bi bi-shuffle ic-p"></i> <b>الاسم نفسه برمز آخر:</b> ${sm.map(x => `<b class="sv-code">${esc(x.code)}</b>`).join(' · ')}</div>` : ''}
+          ${eq.length ? `<div><i class="bi bi-arrow-left-right ic-g"></i> <b>مكافئة لها:</b> ${eq.map(x => `<b class="sv-code">${esc(x.code)}</b> ${esc(nm(x.code))}`).join(' · ')}</div>` : ''}</footer></article>`; };
     return `<div class="adv-card dc-top"><h3><i class="bi bi-book-half"></i> قاموس المواد <span class="ms-auto d-flex gap-1">${DESC ? `<span class="fb ok">${Object.keys(DESC.courses || {}).length} مادة لها وصف</span>` : ''}${DESC && DESC.updated ? `<span class="fb reg">حُدّث ${U.ago(DESC.updated)}</span>` : ''}</span></h3>
         <div class="dc-f no-print">
           <label><i class="bi bi-building ic-r"></i> الكلية <select class="form-select" id="dc-fac"><option value="">كل الكليات</option>${facs.map(f => `<option ${f === fac ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
@@ -1612,6 +1630,7 @@
     const body = sub + (st.view === 'import' ? importView() : st.view === 'board' || st.view === 'demand' ? boardView() : st.view === 'fresh' ? freshView() : st.view === 'dict' ? dictView() : st.view === 'rules' ? rulesView() : studentView());
     $('#adv-app').innerHTML = `<div class="adv-tabs">${tabs.map(([k, ic, l]) => `<button type="button" class="${st.view === k || (k === 'board' && st.view === 'student') ? 'on' : ''}" data-view="${k}"><i class="bi ${ic}"></i> ${l}</button>`).join('')}
       <button type="button" class="adv-add ${st.view === 'import' ? 'on' : ''}" data-view="import"><i class="bi bi-plus-lg"></i> إضافة طلاب</button>
+      ${window.UOP_TERM ? UOP_TERM.select('adv-term') : ''}
       <button type="button" class="adv-ref" id="adv-refresh" title="أعد قراءة الجدول الدراسي المنشور الآن (يتحدّث كل ساعة)"><i class="bi bi-arrow-clockwise"></i></button></div>${body}`;
     const url = new URL(location.href);
     url.searchParams.delete('view'); url.searchParams.delete('q'); url.searchParams.delete('from'); url.searchParams.delete('id');   // «from=edugate» is only for the tab the portal opens: a reload must not restart the import screen
@@ -1733,9 +1752,9 @@
   }
   function boardCsv(ids) {
     const q = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
-    const lines = [['رقم الطالب', 'الاسم', 'التخصص', 'الإصدار', 'المعدل', 'المجتازة', 'المتبقية', 'متوقع تخرجه', 'منذر', 'إجبارية غير مطروحة'].join(',')];
+    const lines = [['رقم الطالب', 'الاسم', 'التخصص', 'الإصدار', 'المعدل', 'المجتازة', 'المتبقية', 'متوقع تخرجه', 'منذر', `إجبارية متاحة وغير مطروحة (${TT.term})`].join(',')];
     BOARD.filter(s => !ids || ids.includes(String(s.head.id))).forEach(s => { const a = analyse(s, { assumeCurrent: true }), a0 = analyse(s, { assumeCurrent: false }), lim = limits(a, false);
-      lines.push([s.head.id, s.head.name, s.head.major, s.version, s.gpa, s.passedHours, a0.remainingNow, lim.grad ? 'نعم' : '', a.warned ? 'نعم' : '', a.open.filter(c => c.ready && c.required && (c.hours || 0) > 0 && !offeredAs(c.code)).map(c => c.code).join(' ')].map(q).join(',')); });
+      lines.push([s.head.id, s.head.name, s.head.major, s.version, s.gpa, s.passedHours, a0.remainingNow, lim.grad ? 'نعم' : '', a.warned ? 'نعم' : '', a.open.filter(c => c.ready && c.required && (c.hours || 0) > 0 && !offeredAs(c.code)).map(c => `${c.code} ${c.name || ''}`.trim()).join('؛ ')].map(q).join(',')); });
     U.download('لوحة_المرشد.csv', '﻿' + lines.join('\n') + '\n', 'text/csv');
   }
   // equivalents: a CSV or an Excel sheet; the first two columns holding course numbers are the pair
@@ -1758,7 +1777,7 @@
     let rows = [];
     try {
       if (/\.xlsx?$/i.test(file.name)) {
-        if (!root.XLSX) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('تعذّر تحميل قارئ Excel')); document.head.appendChild(sc); });
+        if (!root.XLSX) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; sc.integrity = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw'; sc.crossOrigin = 'anonymous'; sc.onload = ok; sc.onerror = () => no(new Error('تعذّر تحميل قارئ Excel')); document.head.appendChild(sc); });
         const wb = root.XLSX.read(await file.arrayBuffer(), { type: 'array' });
         wb.SheetNames.forEach(n => { rows = rows.concat(root.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false })); });
       } else {

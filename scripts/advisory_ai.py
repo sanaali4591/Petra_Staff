@@ -8,7 +8,9 @@ holds the plans entered by hand, which the site shows exactly like a plan read f
   * Claude gets the saved page images (data/advisory/<file>-<page>.webp) and returns every course of every semester.
   * A reading is accepted only when the hours of every semester add up to the total printed in the plan itself (the same
     rule as the text reader). Otherwise nothing is published and the site keeps showing the original pages; the attempt
-    is logged in data/advisory_ai_log.json and tried again after a month (the file may have been replaced by then).
+    is logged in data/advisory_ai_log.json and the same file is not sent again (a replaced file has a new sha and is
+    read once; a rejected one is tried again only with another model). A failed call is tried again the next day, and a
+    refused key or exhausted quota stops the run at once, so no API tokens are spent on repeats.
   * Needs the repository secret ANTHROPIC_API_KEY (Settings → Secrets and variables → Actions). Without it the script
     does nothing. ADVISORY_MODEL can name another Claude model; ADVISORY_AI_MAX limits the plans read per run.
 
@@ -31,7 +33,7 @@ LOG = os.path.join(DATA, "advisory_ai_log.json")
 KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 MODEL = os.environ.get("ADVISORY_MODEL", "claude-sonnet-4-5")
 MAX = int(os.environ.get("ADVISORY_AI_MAX", "6"))
-RETRY_DAYS = 30   # a rejected file is tried again after a month; a failed call (network, quota) the next day
+RETRY_DAYS = 1    # a failed call (network, quota) is tried again the next day; a rejected file only with another model
 TERM_AR = {"first": "الفصل الأول", "second": "الفصل الثاني", "summer": "الفصل الصيفي"}
 
 PROMPT = """These images are the pages of a university advisory study plan (الخطة الاسترشادية) from the University of Petra, Jordan.
@@ -81,19 +83,33 @@ def ask(images):
     return json.loads(m.group(0)) if m else {"plans": []}
 
 
+def clean(v, n):
+    """text read by the model from a file the university published: kept as plain text of a bounded size, never
+    markup, whatever the file may have asked the model to write (prompt injection)"""
+    return re.sub(r"[<>\x00-\x1f\u202a-\u202e\u2066-\u2069]", "", str(v or "")).strip()[:n]
+
+
+def hours_of(v):
+    try:
+        h = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return h if 0 <= h <= 20 else 0
+
+
 def to_read(plan):
     """the reply in the shape of data/advisory_plans.json «reads»; None unless every printed semester total matches"""
     years, checks, bad = [], [], []
     for y in plan.get("years") or []:
         terms = []
         for t in y.get("terms") or []:
-            cs = [{"code": str(c.get("code") or "").strip(), "name": (c.get("name") or "").strip(),
-                   "prereq": "" if str(c.get("prereq") or "").strip() in ("-", "—", "–") else str(c.get("prereq") or "").strip(),
-                   "mark": "", "hours": c.get("hours") or 0} for c in t.get("courses") or [] if (c.get("name") or c.get("code"))]
+            cs = [{"code": re.sub(r"[^0-9A-Za-z\-]", "", str(c.get("code") or ""))[:15], "name": clean(c.get("name"), 160),
+                   "prereq": "" if str(c.get("prereq") or "").strip() in ("-", "—", "–") else clean(c.get("prereq"), 120),
+                   "mark": "", "hours": hours_of(c.get("hours"))} for c in (t.get("courses") or []) if isinstance(c, dict) and (c.get("name") or c.get("code"))]
             if not cs:
                 continue
             read = sum(c["hours"] or 0 for c in cs)
-            printed = t.get("hours")
+            printed = hours_of(t.get("hours")) if t.get("hours") is not None else None
             if printed is not None:
                 checks.append({"year": y.get("year"), "term": t.get("term"), "printed": printed, "read": read})
                 if printed != read:
@@ -130,8 +146,10 @@ def main():
             r = a["reads"].get(sha) or {}
             if not sha or not imgs or r.get("ok") or sha in manual:
                 continue
-            last = log.get(sha, {}).get("at", 0)
-            if time.time() - last < RETRY_DAYS * 86400:
+            seen = log.get(sha, {})
+            if seen and not str(seen.get("result", "")).startswith("error") and seen.get("model", MODEL) == MODEL:
+                continue   # read once already (accepted or rejected): the same file gives the same pages
+            if time.time() - seen.get("at", 0) < RETRY_DAYS * 86400:
                 continue
             todo.append((p["id"], d.get("lang"), sha, imgs))
     todo.sort(key=lambda x: x[1] != "ar")   # Arabic plans first
@@ -140,9 +158,12 @@ def main():
     for pid, lang, sha, imgs in todo[:MAX]:
         try:
             reply = ask(imgs)
-        except Exception as e:  # network, quota, bad JSON: try again next run
+        except Exception as e:  # network, quota, bad JSON: try again the next day
             print(f"{pid}: {e}")
-            log[sha] = {"program": pid, "at": time.time() - (RETRY_DAYS - 1) * 86400, "result": f"error: {e}"[:300]}
+            log[sha] = {"program": pid, "at": time.time(), "model": MODEL, "result": f"error: {e}"[:300]}
+            code = getattr(getattr(e, "response", None), "status_code", 0) or 0
+            if code in (400, 401, 402, 403, 429):   # refused key, no credit or rate limit: stop, nothing else is sent
+                break
             continue
         plans = reply.get("plans") or []
         good, why = [], []
@@ -152,11 +173,11 @@ def main():
         if plans and len(good) == len(plans):
             for i, read in enumerate(good):
                 manual[sha if i == 0 else f"{sha}__{i + 1}"] = read
-            log[sha] = {"program": pid, "at": time.time(), "result": f"accepted ({len(good)} track(s))"}
+            log[sha] = {"program": pid, "at": time.time(), "model": MODEL, "result": f"accepted ({len(good)} track(s))"}
             print(f"{pid}: accepted, {sum(len(t['courses']) for r in good for y in r['years'] for t in y['terms'])} courses")
             changed = True
         else:
-            log[sha] = {"program": pid, "at": time.time(), "result": "rejected: " + ("؛ ".join(why) if why else "not a year/semester plan")}
+            log[sha] = {"program": pid, "at": time.time(), "model": MODEL, "result": "rejected: " + ("؛ ".join(why) if why else "not a year/semester plan")}
             print(f"{pid}: rejected — {log[sha]['result']}")
     if changed:
         with open(MANUAL, "w", encoding="utf-8") as f:

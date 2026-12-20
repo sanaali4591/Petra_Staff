@@ -14,6 +14,10 @@ on:
         description: "sent by the exams page"
         required: false
         type: string
+      sig:
+        description: "the committee's signature (time.signature), checked before anything is written"
+        required: false
+        type: string
   push:
     branches: [main]
     paths: ["data/exams/inbox/**"]
@@ -29,12 +33,14 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: "3.12"
+      - run: pip install -q cryptography==51.0.1
       - name: Apply the request
         env:
+          EXAM_SIG: ${{ inputs.sig }}
           EXAM_ACTION: ${{ inputs.action }}
           EXAM_DATA: ${{ inputs.data }}
         run: python scripts/exam_inbox.py

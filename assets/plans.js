@@ -55,6 +55,7 @@
         <div class="sp2-views" role="tablist" aria-label="طريقة العرض">${views.map(([k, l, i]) =>
           `<button type="button" role="tab" aria-selected="${st.view === k}" class="${st.view === k ? 'on' : ''}" data-view="${k}"><i class="bi ${i}"></i><span>${l}</span></button>`).join('')}</div>
         <span class="sp2-vr"></span>
+        ${window.UOP_TERM && UOP_TERM.options() ? `<label class="sp2-sel" title="الفصل الدراسي («هذا الفصل»)"><small>الفصل الدراسي</small><select class="form-select form-select-sm" data-uop-term aria-label="الفصل الدراسي">${UOP_TERM.options()}</select></label>` : ''}
         ${sel('sp-deg', 'الدرجة', degs.map(d => `<option ${d === st.deg ? 'selected' : ''}>${esc(d)}</option>`).join(''), st.deg, 'كل الدرجات')}
         ${sel('sp-fac', 'الكلية', facs.map(d => `<option ${d === st.fac ? 'selected' : ''}>${esc(d)}</option>`).join(''), st.fac, 'كل الكليات')}
         ${sel('sp-dept', 'القسم', depts.map(d => `<option ${d === st.dept ? 'selected' : ''}>${esc(d)}</option>`).join(''), st.dept, 'كل الأقسام')}
@@ -358,7 +359,7 @@
     U.download(t.name.replace(/\s+/g, '_') + '.csv', '﻿' + [t.head].concat(t.rows).map(r => r.map(q).join(',')).join('\r\n'), 'text/csv;charset=utf-8');
   }
   function loadXLSX() {
-    return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+    return window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.integrity = 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw'; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
   }
   function exportXLSX() {
     loadXLSX().then(() => {

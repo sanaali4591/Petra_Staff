@@ -7,28 +7,33 @@
  "alert": null,
  "posts": [
   {
-   "type": "ticker",
-   "title": "",
-   "text": "مركز التعلم الالكتروني",
-   "icon": "bi-megaphone",
-   "tone": "maroon",
+   "type": "exams",
+   "title": "جدول امتحانات منتصف الفصل",
+   "text": "331 امتحاناً · 7/12 – 30/12/2026 · الفصل الأول 2026/2027",
+   "icon": "bi-journal-text",
+   "tone": "gold",
    "link": "",
    "screens": [
-    "مبنى المكتبة"
+    "مبنى المكتبة",
+    "library"
    ],
-   "start": "2026-11-11",
-   "end": "2026-11-17",
+   "start": "2026-12-10",
+   "end": "2026-12-30",
    "days": [],
    "from": "",
    "to": "",
-   "pin": false,
-   "id": "p26111111257ffe",
+   "pin": true,
+   "file": "data/screens/exams/p26121007404c03.json",
+   "id": "p26121007404c03",
    "owner": "cce",
    "ownerName": "مركز التعلم الإلكتروني",
    "status": "live",
-   "updated": "2026-11-11T08:25:59Z",
-   "created": "2026-11-11T08:25:59Z"
+   "updated": "2026-12-10T11:04:49Z",
+   "created": "2026-12-10T04:34:40Z",
+   "show": "exams",
+   "showTs": 1796880853840,
+   "help": "مركز التعلم الإلكتروني – مبنى المكتبة · للمساعدة في الامتحانات الإلكترونية"
   }
  ],
- "updated": "2026-11-11T08:25:59Z"
+ "updated": "2026-12-13T13:27:43Z"
 }

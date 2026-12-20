@@ -40,13 +40,19 @@
       // free-time view: chosen instructors, working window, Saturday, asynchronous meetings
       ppl: p.has('ppl') ? p.get('ppl').split('|').filter(Boolean) : null, ftab: p.get('ftab') || 'best', from: p.get('from') || '08:00', to: p.get('to') || '16:00',
       sat: p.get('sat') || '', async: p.get('async') || '',
-      mx: p.get('mx') || 'load', mxday: p.get('mxday') || '', grp: p.get('grp') || '', lv: p.get('lv') || 'tdhc' };
+      dtab: p.get('dtab') || '', mx: p.get('mx') || 'load', mxday: p.get('mxday') || '', grp: p.get('grp') || '', lv: p.get('lv') || 'tdhc' };
     FK.forEach(k => st[k] = p.get(k) || '');
+    // with a department chosen: more departments to add (xdept) and the department's own instructors' sections that the
+    // portal lists under other departments, such as the college-wide graduation project and field training (mine)
+    st.xdept = st.dept && p.get('xdept') ? p.get('xdept').split('|').filter(d => d && d !== st.dept) : [];
+    st.mine = st.dept ? p.get('mine') || '' : '';
     return st;
   }
   function writeState(st) {
     const p = new URLSearchParams();
     ['q', ...FK, 'seats'].forEach(k => { if (st[k]) p.set(k, st[k]); });
+    if (st.dept && st.xdept && st.xdept.length) p.set('xdept', st.xdept.join('|'));
+    if (st.dept && st.mine) p.set('mine', st.mine);
     if (st.view !== 'table') p.set('view', st.view);
     if (st.sort !== 'code') p.set('sort', st.sort);
     if (st.rows !== 'time') p.set('rows', st.rows);
@@ -63,6 +69,7 @@
     if (st.to !== '16:00') p.set('to', st.to);
     if (st.sat) p.set('sat', st.sat);
     if (st.async) p.set('async', st.async);
+    if (st.dtab) p.set('dtab', st.dtab);
     if (st.mx !== 'load') p.set('mx', st.mx);
     if (st.mxday) p.set('mxday', st.mxday);
     if (st.grp) p.set('grp', st.grp);
@@ -80,13 +87,27 @@
     // once an instructor is chosen, all of their sections count, also those outside the chosen faculty/department
     // (faculty and department only narrow the instructor list)
     const byInst = st.inst && skip !== 'inst';
+    if (!byInst && !unitOk(s, st, skip)) return false;
     for (const [k, , get] of F) {
-      if (byInst && (k === 'fac' || k === 'dept')) continue;
+      if (k === 'fac' || k === 'dept') continue;
       if (st[k] && k !== skip && !get(s).includes(st[k])) return false;
     }
     if (st.seats === 'free' && skip !== 'seats' && !(s.registered < s.capacity)) return false;
     return true;
   }
+  // the chosen faculty/department; with a department also the added departments and, when asked, the sections its own
+  // instructors (staff directory) teach under other departments
+  const ownInst = (inst, dept) => ((DATA.homes || {})[inst] || { departments: [] }).departments.includes(dept);
+  function unitOk(s, st, skip) {
+    const facOk = !st.fac || skip === 'fac' || s.faculty === st.fac;
+    const deptOk = !st.dept || skip === 'dept' || s.department === st.dept;
+    if (facOk && deptOk) return true;
+    if (!st.dept || skip === 'dept') return false;
+    return (st.xdept || []).includes(s.department) || (!!st.mine && ownInst(s.instructor, st.dept));
+  }
+  // sections of the department's own instructors listed under other departments (what the "mine" switch adds)
+  const elsewhere = st => !st.dept ? [] : S.filter(s => s.department !== st.dept && ownInst(s.instructor, st.dept));
+  const extUnit = (s, st) => !!st.dept && s.department !== st.dept;
   function counts(st, k, get) {
     const c = {};
     // choosing a faculty clears the department, so the faculty counts ignore the department filter
@@ -113,6 +134,28 @@
       .filter(([v, n]) => n > 0 || v === st[k])  // each list follows the other choices: a department shows only its instructors, rooms, days...
       .map(([v, n]) => `<option value="${esc(v)}" ${v === st[k] ? 'selected' : ''}>${esc(label(k, v))} (${n})</option>`).join('')}</select>`;
 
+  // under the department: the switch for its instructors' sections in other departments, and other departments to add
+  function deptExtras(st) {
+    if (!st.dept) return '';
+    const away = elsewhere(st);
+    const fac = st.fac || (S.find(s => s.department === st.dept) || {}).faculty || '';
+    const others = [...new Set(S.filter(s => s.faculty === fac && s.department !== st.dept).map(s => s.department))]
+      .concat(st.xdept.filter(d => !S.some(s => s.faculty === fac && s.department === d)))
+      .sort((a, b) => a.localeCompare(b, 'ar'));
+    const n = d => S.filter(s => s.department === d).length;
+    const tip = [...new Set(away.map(s => `${s.code} ${s.name} (${s.department})`))].join('\n');
+    return `<div class="tt-dx">
+      ${away.length ? `<label class="tt-dx-row tt-dx-mine${st.mine ? ' on' : ''}" title="${esc(tip)}">
+        <span class="form-check form-switch m-0"><input class="form-check-input m-0" type="checkbox" role="switch" id="f-mine" ${st.mine ? 'checked' : ''}></span>
+        <span class="tt-dx-t"><b>شعب مدرسي القسم في أقسام أخرى</b><small>مثل مشروع التخرج والتدريب الميداني</small></span>
+        <span class="tt-dx-n">${away.length}</span></label>` : ''}
+      ${others.length ? `<div class="tt-dx-h">أضف أقساماً أخرى</div>
+      <div class="tt-dx-list">${others.map(d => `<label class="tt-dx-row${st.xdept.includes(d) ? ' on' : ''}">
+        <input class="form-check-input m-0" type="checkbox" data-xdept="${esc(d)}" ${st.xdept.includes(d) ? 'checked' : ''}>
+        <span class="tt-dx-t">${esc(d)}</span><span class="tt-dx-n">${n(d)}</span></label>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
   // the instructor list, split into the unit's own instructors / from other units / unknown when a unit is chosen
   function instSelect(st) {
     const opts = options('inst', st).filter(([v, n]) => n > 0 || v === st.inst);
@@ -135,8 +178,9 @@
   }
 
   // ------------------------------------------------------------------ pieces
-  const mtg = m => `<span class="tt-day ${MODE[m.mode] ? MODE[m.mode].cls : ''}" title="${esc(DAYS[m.day] + ' ' + m.start + '–' + m.end + ' · ' + m.mode)}"><i class="bi ${(MODE[m.mode] || {}).icon || 'bi-dot'}"></i>${esc(DAYS[m.day] || m.day)}</span>`;
-  function when(s) {
+  // short = the portal's one-letter day (ح ن ث ر خ س) for the one-line table; the whole name stays in the tooltip
+  const mtg = (m, short) => `<span class="tt-day ${MODE[m.mode] ? MODE[m.mode].cls : ''}${short ? ' tt-d1' : ''}" title="${esc(DAYS[m.day] + ' ' + m.start + '–' + m.end + ' · ' + m.mode)}"><i class="bi ${(MODE[m.mode] || {}).icon || 'bi-dot'}"></i>${esc(short ? m.day : DAYS[m.day] || m.day)}</span>`;
+  function when(s, short) {
     // meetings grouped by time block, in the source order
     const blocks = [];
     s.meetings.forEach(m => {
@@ -144,7 +188,7 @@
       const b = blocks.find(x => x.k === k) || (blocks.push({ k, ms: [] }), blocks[blocks.length - 1]);
       b.ms.push(m);
     });
-    return blocks.map(b => `<div class="tt-when" title="${esc(s.time)}"><bdi dir="ltr" class="tt-time">${b.k}</bdi> <span class="tt-days">${b.ms.map(mtg).join('')}</span></div>`).join('');
+    return blocks.map(b => `<div class="tt-when" title="${esc(s.time)}"><bdi dir="ltr" class="tt-time">${b.k}</bdi> <span class="tt-days">${b.ms.map(m => mtg(m, short)).join('')}</span></div>`).join('');
   }
   const seats = s => {
     const pct = Math.min(100, s.capacity ? 100 * s.registered / s.capacity : 100);
@@ -172,8 +216,8 @@
   function firstSlot(s) {
     return s._slot || (s._slot = s.meetings.map(m => WEEK.indexOf(m.day) + m.start).sort()[0] || '');
   }
-  const COLS = [['code', 'رمز المقرر'], ['name', 'اسم المقرر / النشاط'], ['time', 'الوقت'], ['room', 'القاعة / المبنى'], ['', 'الشعبة'],
-    ['fill', 'الحالة / المقاعد'], ['inst', 'اسم المدرس'], ['', 'القسم / الكلية']];
+  const COLS = [['code', 'رمز المقرر'], ['name', 'اسم المقرر / النشاط'], ['time', 'الوقت'], ['room', 'القاعة'], ['', 'الشعبة'],
+    ['fill', 'الحالة / المقاعد'], ['inst', 'اسم المدرس'], ['', 'القسم']];
   // empty values in the source ("0" room, "-" building) shown as a clear label; the source value stays in the tooltip
   const roomCell = s => s.room === '0' || !s.room
     ? `<span class="tt-none" title="القاعة 0 في نظام الجامعة: قاعة افتراضية (تعليم إلكتروني أو قاعة لم تُحدَّد بعد)">قاعة افتراضية (0)</span>`
@@ -190,14 +234,14 @@
         return `<tr class="${same ? 'tt-same' : 'tt-first'}">
         <td class="tt-n">${(st.page - 1) * PAGE + i + 1}</td>
         <td class="tt-code"><b dir="ltr" class="${same ? 'dim' : ''}">${esc(s.code)}</b></td>
-        <td class="tt-name"><span class="${same ? 'dim' : ''}">${esc(s.name)}</span>
+        <td class="tt-name"><span class="${same ? 'dim' : ''}" title="${esc(s.name)}">${esc(s.name)}</span>
           <div class="tt-tags"><span class="tt-act ${s.activity === 'عملي' ? 'lab' : ''}">${esc(s.activity)}</span>${s.degree !== 'البكالوريوس' ? `<span class="badge text-bg-warning">${esc(s.degree)}</span>` : ''}</div></td>
-        <td class="tt-whencell">${when(s)}</td>
-        <td class="tt-roomcell">${roomCell(s)}<small>${bldCell(s)}</small></td>
+        <td class="tt-whencell">${when(s, true)}</td>
+        <td class="tt-roomcell" title="${esc(/^-+$/.test(s.building) || !s.building ? '' : s.building)}">${roomCell(s)}<small>${bldCell(s)}</small></td>
         <td class="text-center"><span class="tt-sec">${esc(s.section)}</span></td>
         <td class="tt-seatcell">${seats(s)}</td>
         <td class="tt-instcell">${instLink(s)}</td>
-        <td class="tt-unit"><b>${esc(s.department)}</b><small>${esc(s.faculty)}</small></td></tr>`;
+        <td class="tt-unit" title="${esc(s.department + ' – ' + s.faculty)}"><b>${esc(s.department)}</b><small>${esc(s.faculty)}</small></td></tr>`;
       }).join('')}</tbody></table></div>
       ${pager(list.length, st)}</div>`;
   }
@@ -253,8 +297,8 @@
     }));
     const cols = [...times].sort();
     const names = !!st.names && st.names !== '0', LIMIT = names ? 8 : 6;
-    const chip = ({ s, m }) => `<a href="#" class="tt-chip ${(MODE[m.mode] || {}).cls || ''} ${s.activity === 'عملي' ? 'lab' : ''}" data-open="${S.indexOf(s)}"
-        title="${esc(`${s.code} ${s.name} – شعبة ${s.section}\n${DAYS[m.day]} ${m.start}–${m.end} · ${m.mode}\n${s.room} · ${s.instructor}`)}">
+    const chip = ({ s, m }) => `<a href="#" class="tt-chip ${(MODE[m.mode] || {}).cls || ''} ${s.activity === 'عملي' ? 'lab' : ''}${extUnit(s, st) ? ' tt-ext' : ''}" data-open="${S.indexOf(s)}"
+        title="${esc(`${s.code} ${s.name} – شعبة ${s.section}\n${DAYS[m.day]} ${m.start}–${m.end} · ${m.mode}\n${s.room} · ${s.instructor}` + (extUnit(s, st) ? '\nتضعها البوابة تحت قسم ' + s.department : ''))}">
         <span class="tt-chip-c"><b dir="ltr">${esc(s.code)}</b><span class="tt-chip-s">ش${esc(s.section)}</span></span>${names ? `<span class="tt-chip-n">${esc(s.name)}</span>` : ''}
         <small>${esc(s.room)}${names ? ` · ${esc(s.instructor)}` : ''}</small></a>`;
     return `<div class="card"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center small">
@@ -291,8 +335,8 @@
     const LIMIT = names ? 8 : 6;
     const many = rowsAll.length > 120;
     const rowsShown = many ? rowsAll.slice(0, 120) : rowsAll;
-    const chip = ({ s, m }) => `<a href="#" class="tt-chip ${(MODE[m.mode] || {}).cls || ''} ${s.activity === 'عملي' ? 'lab' : ''}" data-open="${S.indexOf(s)}"
-        title="${esc(`${s.code} ${s.name} – شعبة ${s.section}\n${DAYS[m.day]} ${m.start}–${m.end} · ${m.mode}\n${s.room} · ${s.instructor}`)}">
+    const chip = ({ s, m }) => `<a href="#" class="tt-chip ${(MODE[m.mode] || {}).cls || ''} ${s.activity === 'عملي' ? 'lab' : ''}${extUnit(s, st) ? ' tt-ext' : ''}" data-open="${S.indexOf(s)}"
+        title="${esc(`${s.code} ${s.name} – شعبة ${s.section}\n${DAYS[m.day]} ${m.start}–${m.end} · ${m.mode}\n${s.room} · ${s.instructor}` + (extUnit(s, st) ? '\nتضعها البوابة تحت قسم ' + s.department : ''))}">
         <span class="tt-chip-c"><b dir="ltr">${esc(s.code)}</b><span class="tt-chip-s">ش${esc(s.section)}</span></span>${names ? `<span class="tt-chip-n">${esc(s.name)}</span>` : ''}
         <small>${rowsBy === 'time' ? esc(s.room) : `<bdi dir="ltr">${m.start}–${m.end}</bdi>`}${names && rowsBy !== 'inst' ? ` · ${esc(s.instructor)}` : ''}</small></a>`;
     return `<div class="card"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center small">
@@ -1086,78 +1130,118 @@
   // Single-series bars in one hue; status keeps its reserved green/red and always has a text label.
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
   const fmtN = n => n.toLocaleString('en-US');
+  // ------------------------------------------------------------------ dashboard
+  // A 12-column grid of panels: KPI band, the week as an hour-by-day heat map, delivery modes, the units table, teaching
+  // load, busiest rooms, capacity watch and open/closed status. Every count links to the filtered table.
+  const MODE_C = { 'وجاهي': '#2e8540', 'الكتروني كامل': '#2f6fbf', 'غير متزامن': '#d8a227', 'مدمج': '#7b4bb0' };
+  const HEAT = ['#f8eeef', '#eed2d4', '#dca2a6', '#c2646b', '#901d23'];   // one hue, light → dark
+  const linkAttrs = x => x.pick ? `href="#" data-pick="${x.pick[0]}" data-v="${esc(x.pick[1])}"` : '';
   function hbars(items, opts) {
-    // items: [{label, value, sub?, pick?: [key, value], tip}] — horizontal bars, value label at the end
+    // ranked bars: label (with an optional second line), bar on a full-width track, value at the end
     const max = Math.max(1, ...items.map(x => x.value));
-    return `<div class="db-hbars">${items.map(x => `<${x.pick ? 'a href="#"' : 'div'} class="db-hbar ${x.pick ? 'click' : ''}" ${x.pick ? `data-pick="${x.pick[0]}" data-v="${esc(x.pick[1])}"` : ''} data-tip="${esc(x.tip || '')}">
-        <span class="db-hl">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>
+    return `<div class="db-hbars">${items.map(x => `<${x.pick ? 'a' : 'div'} class="db-hbar${x.pick ? ' click' : ''}" ${linkAttrs(x)} data-tip="${esc(x.tip || '')}">
+        <span class="db-hl" title="${esc(x.label)}">${esc(x.label)}${x.sub ? `<small>${esc(x.sub)}</small>` : ''}</span>
         <span class="db-ht"><i style="width:${(100 * x.value / max).toFixed(1)}%" class="${x.cls || ''}"></i></span>
         <b class="db-hv">${opts && opts.fmt ? opts.fmt(x) : fmtN(x.value)}</b></${x.pick ? 'a' : 'div'}>`).join('')}</div>`;
   }
-  function cols(items, opts) {
-    // vertical columns on a shared baseline; the tallest gets a direct label, the others show on hover
+  function histo(items) {
+    // a few columns on one baseline, each with its value on top (bars are capped in width so a short list stays slim)
     const max = Math.max(1, ...items.map(x => x.value));
-    const top = items.reduce((a, x) => x.value > a.value ? x : a, items[0] || { value: 0 });
-    return `<div class="db-cols ${opts && opts.dense ? 'dense' : ''}">${items.map(x => `<a href="#" class="db-col" ${x.pick ? `data-pick="${x.pick[0]}" data-v="${esc(x.pick[1])}"` : ''} data-tip="${esc(x.tip)}">
-        <span class="db-cb"><i style="height:${(100 * x.value / max).toFixed(1)}%">${x === top && x.value ? `<em>${fmtN(x.value)}</em>` : ''}</i></span>
-        <span class="db-cl">${x.html || esc(x.label)}</span></a>`).join('')}</div>`;
+    return `<div class="db-histo">${items.map(x => `<div class="db-hc" data-tip="${esc(x.tip)}">
+        <span class="db-hb"><em>${x.value ? fmtN(x.value) : ''}</em><i style="height:${(100 * x.value / max).toFixed(1)}%"></i></span>
+        <span class="db-hx">${x.html || esc(x.label)}</span></div>`).join('')}</div>`;
   }
-  const panel = (icon, title, sub, body, cls) => `<section class="db-panel ${cls || ''}"><header><h3><i class="bi ${icon}"></i> ${title}</h3>${sub ? `<small>${sub}</small>` : ''}</header>${body}</section>`;
+  // each panel has its own colour (header chip, top edge and its bars); colour = identity of the panel, not a value
+  const PANEL_C = { 'bi-calendar3': '#901d23', 'bi-bank2': '#4a5bd4', 'bi-door-open': '#e07a1f', 'bi-broadcast': '#2f6fbf',
+    'bi-person-workspace': '#7b4bb0', 'bi-toggle-on': '#2e8540', 'bi-exclamation-triangle': '#c0392b', 'bi-hourglass-split': '#e07a1f', 'bi-speedometer2': '#901d23' };
+  const panel = (icon, title, sub, body, cls, extra) => `<section class="db-panel ${cls || ''}" style="--c:${PANEL_C[icon] || '#901d23'}"><header><span class="db-ic"><i class="bi ${icon}"></i></span>
+      <div><h3>${title}</h3>${sub ? `<small>${sub}</small>` : ''}</div>${extra || ''}</header><div class="db-body">${body}</div></section>`;
 
   function dashView(list, st) {
     if (!list.length) return '<div class="card"><div class="card-body text-center text-muted py-5">لا توجد شعب في نطاق التصفية.</div></div>';
     const liveM = list.flatMap(s => s.meetings.filter(live).map(m => ({ s, m })));
     const reg = list.reduce((a, s) => a + s.registered, 0), cap = list.reduce((a, s) => a + s.capacity, 0);
-    const open = list.filter(s => s.status === 'مفتوحة').length;
     const over = list.filter(s => s.registered > s.capacity);
-    const near = list.filter(s => s.capacity && s.registered < s.capacity && s.registered / s.capacity >= 0.9);
+    const near = list.filter(s => s.capacity && s.registered <= s.capacity && s.registered / s.capacity >= 0.9);
     const allM = list.flatMap(s => s.meetings);
     const onlineShare = pct(allM.filter(m => m.mode !== 'وجاهي').length, allM.length);
     const fullyOnline = list.filter(s => s.meetings.length && s.meetings.every(m => m.mode !== 'وجاهي' && m.mode !== 'مدمج')).length;
-    const avgClass = list.length ? Math.round(reg / list.length) : 0;
     const count = (arr, f) => arr.reduce((m, x) => { const k = f(x); m[k] = (m[k] || 0) + 1; return m; }, {});
+    const noReg = cap > 0 && reg === 0;   // registration has not started for this semester yet
 
-    // KPI band
-    const kpi = (v, l, sub, icon, tone) => `<div class="db-kpi ${tone || ''}"><i class="bi ${icon}"></i><div><b>${v}</b><span>${l}</span>${sub ? `<small>${sub}</small>` : ''}</div></div>`;
+    // ---- KPI band
+    const kpi = (tone, icon, value, label, sub, meter, c) => `<div class="db-kpi ${tone}" style="--c:${c}"><span class="db-kic"><i class="bi ${icon}"></i></span>
+      <div class="db-kt"><span class="db-kl">${label}</span><b>${value}</b>${meter != null ? `<span class="db-km"><i style="width:${Math.min(100, meter)}%"></i></span>` : ''}<small>${sub}</small></div></div>`;
     const kpis = `<div class="db-kpis">
-      ${kpi(pct(reg, cap) + '%', 'نسبة الامتلاء', `متوسط الشعبة ${avgClass} طالباً`, 'bi-speedometer2')}
-      ${kpi(fmtN(over.length), 'تجاوزت السعة', `${fmtN(near.length)} قاربت الامتلاء (≥90%)`, 'bi-exclamation-triangle-fill', over.length ? 'bad' : '')}
-      ${kpi(onlineShare + '%', 'لقاءات غير وجاهية', 'إلكتروني كامل وغير متزامن ومدمج', 'bi-camera-video-fill')}
-      ${kpi(fmtN(fullyOnline), 'تعليم إلكتروني بالكامل', 'شعب ليس لها أي لقاء وجاهي', 'bi-laptop')}
+      ${noReg ? kpi('', 'bi-speedometer2', '—', 'نسبة الامتلاء', `لم يبدأ التسجيل بعد · السعة ${fmtN(cap)} مقعداً`, null, '#901d23')
+        : kpi(pct(reg, cap) >= 90 ? 'warn' : '', 'bi-speedometer2', pct(reg, cap) + '%', 'نسبة الامتلاء', `${fmtN(reg)} مسجلاً من ${fmtN(cap)} مقعداً`, pct(reg, cap), '#901d23')}
+      ${kpi(over.length ? 'bad' : 'good', over.length ? 'bi-exclamation-triangle-fill' : 'bi-check-circle-fill', fmtN(over.length), 'شعب تجاوزت السعة',
+        near.length ? `${fmtN(near.length)} شعبة قاربت الامتلاء (90% فأكثر)` : 'لا شعب قاربت الامتلاء', null, over.length ? '#c0392b' : '#2e8540')}
+      ${kpi('', 'bi-camera-video-fill', onlineShare + '%', 'لقاءات غير وجاهية', 'إلكتروني كامل وغير متزامن ومدمج', onlineShare, '#2f6fbf')}
+      ${kpi('', 'bi-laptop', fmtN(fullyOnline), 'شعب إلكترونية بالكامل', `${pct(fullyOnline, list.length)}% من الشعب · بلا أي لقاء وجاهي`, null, '#7b4bb0')}
     </div>`;
 
-    // faculties (or departments when one faculty is chosen)
-    const byDept = !!st.fac;
-    const g = count(list, s => byDept ? s.department : s.faculty);
-    const unitItems = Object.entries(g).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
-      const ss = list.filter(s => (byDept ? s.department : s.faculty) === k);
-      const r = ss.reduce((a, s) => a + s.registered, 0), c = ss.reduce((a, s) => a + s.capacity, 0);
-      return { label: k, value: v, pick: [byDept ? 'dept' : 'fac', k], tip: `${k}\n${v} شعبة · ${r} مسجلاً من ${c} (${pct(r, c)}%)` };
-    });
+    // ---- the week: sections in class at each hour of each day
+    const days = WEEK.filter(d => liveM.some(x => x.m.day === d));
+    let heat = '<p class="db-empty"><i class="bi bi-calendar-x"></i> لا لقاءات بأوقات محددة ضمن التصفية.</p>', peak = null;
+    if (days.length) {
+      const h0 = Math.floor(Math.min(...liveM.map(x => toMin(x.m.start))) / 60), h1 = Math.ceil(Math.max(...liveM.map(x => toMin(x.m.end))) / 60);
+      const hours = []; for (let h = h0; h < h1; h++) hours.push(h);
+      const grid = days.map(d => hours.map(h => new Set(liveM.filter(x => x.m.day === d && toMin(x.m.start) < (h + 1) * 60 && toMin(x.m.end) > h * 60).map(x => x.s)).size));
+      const max = Math.max(1, ...grid.flat());
+      grid.forEach((r, i) => r.forEach((n, j) => { if (!peak || n > peak.n) peak = { n, d: days[i], h: hours[j] }; }));
+      const lvl = n => Math.min(4, Math.floor(5 * n / max - 1e-9));   // five equal bands of the busiest hour
+      const hh = h => String(h).padStart(2, '0');
+      heat = `<div class="db-heat" style="--cols:${hours.length}">
+        <span></span>${hours.map(h => `<span class="db-hh"><bdi dir="ltr">${hh(h)}</bdi></span>`).join('')}<span class="db-hh db-tot">الشعب</span>
+        ${days.map((d, i) => {
+          const tot = new Set(liveM.filter(x => x.m.day === d).map(x => x.s)).size;
+          return `<a href="#" class="db-hd" data-pick="day" data-v="${d}" title="عرض شعب ${DAYS[d]}">${DAYS[d]}</a>${grid[i].map((n, j) => `<span class="db-cell${n && lvl(n) >= 3 ? ' dk' : ''}${n ? '' : ' z'}" style="${n ? `background:${HEAT[lvl(n)]}` : ''}"
+            data-tip="${esc(`${DAYS[d]} ${hh(hours[j])}:00–${hh(hours[j] + 1)}:00\n${n} شعبة في قاعة الدرس أو على الشاشة`)}">${n || ''}</span>`).join('')}<b class="db-tot">${fmtN(tot)}</b>`;
+        }).join('')}
+      </div>
+      <div class="db-legend"><span>أقل</span>${HEAT.map(c => `<i style="background:${c}"></i>`).join('')}<span>أكثر</span>
+        <span class="ms-auto">الأرقام: عدد الشعب في كل ساعة · غير المتزامن لا يُحسب</span></div>`;
+    }
 
-    // days and start times
-    const dayItems = WEEK.filter(d => liveM.some(x => x.m.day === d)).map(d => {
-      const n = new Set(liveM.filter(x => x.m.day === d).map(x => x.s)).size;
-      return { label: DAYS[d], value: n, pick: ['day', d], tip: `${DAYS[d]}: ${n} شعبة لها لقاء مجدول` };
-    });
-    const starts = [...new Set(liveM.map(x => x.m.start))].sort();
-    const timeItems = starts.map(t => {
-      const n = new Set(liveM.filter(x => x.m.start === t).map(x => x.s)).size;
-      return { label: t, html: `<bdi dir="ltr">${t}</bdi>`, value: n, pick: ['time', t], tip: `تبدأ ${t}: ${n} شعبة` };
-    });
-
-    // delivery modes (meetings)
+    // ---- delivery modes: one 100% bar and a legend table
     const modeN = count(allM, m => m.mode);
-    const modeItems = Object.keys(MODE).filter(k => modeN[k]).map(k => ({ label: k, value: modeN[k], pick: ['mode', k],
-      tip: `${k}: ${modeN[k]} لقاء (${pct(modeN[k], allM.length)}%)` }));
+    const modes = Object.keys(MODE).filter(k => modeN[k]);
+    const modeBody = `<div class="db-comp">${modes.map(k => `<i style="width:${100 * modeN[k] / allM.length}%;background:${MODE_C[k]}" data-tip="${esc(`${k}: ${modeN[k]} لقاء أسبوعياً (${pct(modeN[k], allM.length)}%)`)}"></i>`).join('')}</div>
+      <div class="db-ltab">${modes.map(k => `<a href="#" class="db-lrow" data-pick="mode" data-v="${esc(k)}"><span class="db-sw" style="background:${MODE_C[k]}"></span>
+        <span>${esc(k)}</span><b>${fmtN(modeN[k])}</b><em>${pct(modeN[k], allM.length)}%</em></a>`).join('')}</div>`;
 
-    // fill rate by department
-    const dg = {};
-    list.forEach(s => { const r = dg[s.department] || (dg[s.department] = { r: 0, c: 0, n: 0, f: s.faculty }); r.r += s.registered; r.c += s.capacity; r.n++; });
-    const fillItems = Object.entries(dg).map(([k, v]) => ({ label: k, sub: byDept ? '' : v.f, value: pct(v.r, v.c), pick: ['dept', k],
-      cls: v.r >= v.c ? 'full' : '', tip: `${k}\n${v.r} مسجلاً من ${v.c} في ${v.n} شعبة` })).sort((a, b) => b.value - a.value).slice(0, 12);
+    // ---- open / closed
+    const split = (f, name) => Object.entries(count(list, f)).sort((a, b) => b[1] - a[1]).map(([k, n]) => {
+      const o = list.filter(s => f(s) === k && s.status === 'مفتوحة').length;
+      return `<div class="db-srow" data-tip="${esc(`${name}: ${k}\n${o} مفتوحة · ${n - o} مغلقة`)}"><span class="db-sl">${esc(k)}</span>
+        <span class="db-sbar">${o ? `<i class="ok" style="width:${100 * o / n}%"></i>` : ''}${n - o ? `<i class="no" style="width:${100 * (n - o) / n}%"></i>` : ''}</span>
+        <span class="db-sn"><b class="ok">${o}</b> / <b class="no">${n - o}</b></span></div>`;
+    }).join('');
+    const statusBody = `<div class="db-legend mb-2 mt-0"><i class="ok"></i><span>مفتوحة</span><i class="no"></i><span>مغلقة</span></div>
+      <div class="db-sgroup"><h4>الدرجة العلمية</h4>${split(s => s.degree, 'الدرجة')}</div>
+      <div class="db-sgroup"><h4>النشاط</h4>${split(s => s.activity, 'النشاط')}</div>
+      <div class="db-sgroup"><h4>نوع الدراسة</h4>${split(s => s.study_type, 'نوع الدراسة')}</div>`;
 
-    // busiest instructors / rooms (all their sections, union of half hours)
+    // ---- faculties (or departments) as a table: sections, instructors, seats, fill
+    const byDept = !!(st.fac || st.dept);
+    const unitOf = s => byDept ? s.department : s.faculty;
+    const units = Object.entries(count(list, unitOf)).sort((a, b) => b[1] - a[1]).map(([k, n]) => {
+      const ss = list.filter(s => unitOf(s) === k);
+      return { k, n, inst: new Set(ss.map(s => s.instructor)).size, r: ss.reduce((a, s) => a + s.registered, 0), c: ss.reduce((a, s) => a + s.capacity, 0), f: ss[0].faculty };
+    });
+    const maxN = Math.max(1, ...units.map(u => u.n));
+    // a colour per faculty/department that follows the unit itself (its place in the whole list), never its rank here
+    const UNIT_C = ['#4a5bd4', '#e07a1f', '#009490', '#7b4bb0', '#c0392b', '#2f6fbf', '#d14d8a', '#2e8540'];
+    const allUnits = [...new Set(S.map(unitOf))].sort((a, b) => a.localeCompare(b, 'ar'));
+    const ucol = k => UNIT_C[Math.max(0, allUnits.indexOf(k)) % UNIT_C.length];
+    const unitBody = `<table class="db-table"><thead><tr><th>${byDept ? 'القسم' : 'الكلية'}</th><th class="n">الشعب</th><th class="n">المدرسون</th><th class="n">المسجلون / السعة</th><th class="f">الامتلاء</th></tr></thead>
+      <tbody>${units.map(u => { const f = pct(u.r, u.c); return `<tr style="--u:${ucol(u.k)}"><td><span class="db-udot"></span><a href="#" data-pick="${byDept ? 'dept' : 'fac'}" data-v="${esc(u.k)}">${esc(u.k)}</a>${byDept && !st.fac ? `<small>${esc(u.f)}</small>` : ''}</td>
+        <td class="n"><span class="db-nc"><span class="db-nbar"><i style="width:${100 * u.n / maxN}%"></i></span><b>${fmtN(u.n)}</b></span></td><td class="n">${fmtN(u.inst)}</td>
+        <td class="n"><bdi dir="ltr">${fmtN(u.r)} / ${fmtN(u.c)}</bdi></td>
+        <td class="f">${noReg ? '<span class="db-muted">—</span>' : `<span class="db-fill"><i class="${f >= 100 ? 'full' : f >= 90 ? 'near' : ''}" style="width:${Math.min(100, f)}%"></i></span><b>${f}%</b>`}</td></tr>`; }).join('')}</tbody></table>`;
+
+    // ---- busiest instructors / rooms (all their sections, union of half hours)
     const hoursOf = (key, keep) => {
       const keys = new Set(list.map(key).filter(keep));
       const o = {};
@@ -1168,56 +1252,62 @@
       });
       return Object.entries(o).map(([k, d]) => [k, Object.values(d).reduce((a, x) => a + x.size, 0) / 2]).sort((a, b) => b[1] - a[1]);
     };
-    // teaching load as a distribution (how many instructors per band of weekly hours) — no names
-    // (instructors with only asynchronous sections have 0 scheduled hours and still count)
+    // teaching load as a distribution (instructors per band of weekly scheduled hours) — no names
     const hmap = new Map(hoursOf(s => s.instructor, Boolean));
     const loads = [...new Set(list.map(s => s.instructor))].map(k => hmap.get(k) || 0);
     const BANDS = [[0, 3], [3, 6], [6, 9], [9, 12], [12, 15], [15, 18], [18, Infinity]];
     const loadItems = BANDS.map(([a, b]) => {
-      const n = loads.filter(h => h >= a && h < b).length;
-      const label = b === Infinity ? `${a}+` : `${a}–${b}`;
+      const n = loads.filter(h => h >= a && h < b).length, label = b === Infinity ? `${a}+` : `${a}–${b}`;
       return { label, html: `<bdi dir="ltr">${label}</bdi>`, value: n, tip: `${n} مدرس بين ${a} و${b === Infinity ? 'أكثر' : b} ساعة أسبوعياً` };
     });
     const sorted = loads.slice().sort((a, b) => a - b);
     const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : 0;
     const avg = loads.length ? loads.reduce((a, h) => a + h, 0) / loads.length : 0;
+    const num = v => String(+v.toFixed(1));
+    const loadBody = histo(loadItems) + `<div class="db-figs">
+        <div><b>${fmtN(loads.length)}</b><span>مدرساً</span></div><div><b>${num(median)}</b><span>الوسيط (س)</span></div>
+        <div><b>${num(avg)}</b><span>المتوسط (س)</span></div><div><b>${num(sorted.length ? sorted[sorted.length - 1] : 0)}</b><span>الأعلى (س)</span></div></div>`;
     const roomH = hoursOf(s => s.room, r => r && r !== '0');
     const roomItems = roomH.slice(0, 10).map(([k, h]) => ({ label: k, sub: (S.find(s => s.room === k) || {}).building, value: h, pick: ['room', k],
       tip: `القاعة ${k}: ${h} ساعة إشغال أسبوعياً` }));
+    const roomBody = roomItems.length ? hbars(roomItems, { fmt: x => `${num(x.value)} <small>س</small>` }) : '<p class="db-empty"><i class="bi bi-door-closed"></i> لا قاعات بلقاءات مجدولة ضمن التصفية.</p>';
 
-    // capacity watch: sections over capacity / nearly full
-    const watch = over.slice().sort((a, b) => (b.registered - b.capacity) - (a.registered - a.capacity)).slice(0, 8);
-    const watchRows = watch.map(s => `<a href="#" class="db-watch" data-open="${S.indexOf(s)}" data-tip="${esc(`${s.code} ${s.name} – ش${s.section}\n${s.instructor}`)}">
-        <span><b dir="ltr">${esc(s.code)}</b> ${esc(s.name)} <small>ش${esc(s.section)}</small></span>
-        <span class="db-over">+${s.registered - s.capacity}</span><bdi dir="ltr" class="small">${s.registered}/${s.capacity}</bdi></a>`).join('');
+    // ---- capacity watch: over capacity first, then nearly full
+    const watchList = (arr, k) => `<div class="db-watchl">${arr.map(s => `<a href="#" class="db-watch" data-open="${S.indexOf(s)}" data-tip="${esc(`${s.code} ${s.name} – ش${s.section}\n${s.instructor}\n${s.department}`)}">
+        <span class="db-wn"><b dir="ltr">${esc(s.code)}</b> ${esc(s.name)} <small>ش${esc(s.section)}</small></span>
+        <bdi dir="ltr" class="db-wr">${s.registered}/${s.capacity}</bdi>
+        <span class="db-pill ${k}">${k === 'over' ? `<bdi dir="ltr">+${s.registered - s.capacity}</bdi>` : pct(s.registered, s.capacity) + '%'}</span></a>`).join('')}</div>`;
+    const okEmpty = t => `<p class="db-empty ok"><i class="bi bi-check-circle-fill"></i> ${noReg ? 'لم يبدأ التسجيل بعد.' : t}</p>`;
+    const WL = 14;
+    const overBody = over.length ? watchList(over.slice().sort((a, b) => (b.registered - b.capacity) - (a.registered - a.capacity)).slice(0, WL), 'over')
+      + (over.length > WL ? `<p class="db-more">و${fmtN(over.length - WL)} شعبة أخرى · الأعلى تجاوزاً أولاً</p>` : '') : okEmpty('لا شعب تجاوزت سعتها.');
+    const nearBody = near.length ? watchList(near.slice().sort((a, b) => b.registered / b.capacity - a.registered / a.capacity).slice(0, WL), 'near')
+      + (near.length > WL ? `<p class="db-more">و${fmtN(near.length - WL)} شعبة أخرى · الأقرب إلى الامتلاء أولاً</p>` : '') : okEmpty('لا شعب قاربت الامتلاء.');
+    const fillItems = units.map(u => ({ label: u.k, value: pct(u.r, u.c), pick: [byDept ? 'dept' : 'fac', u.k], cls: u.r >= u.c ? 'full' : pct(u.r, u.c) >= 90 ? 'near' : '',
+      tip: `${u.k}\n${fmtN(u.r)} مسجلاً من ${fmtN(u.c)} مقعداً` })).sort((a, b) => b.value - a.value);
+    const fillBody = noReg ? '<p class="db-empty"><i class="bi bi-hourglass-split"></i> لم يبدأ التسجيل بعد.</p>' : hbars(fillItems, { fmt: x => x.value + '%' });
 
-    // open vs closed by degree/activity
-    const split = (f, label) => {
-      const c = count(list, f);
-      return Object.entries(c).map(([k, n]) => {
-        const o = list.filter(s => f(s) === k && s.status === 'مفتوحة').length;
-        return `<div class="db-split" data-tip="${esc(`${label} ${k}: ${o} مفتوحة، ${n - o} مغلقة`)}"><span class="db-hl">${esc(k)}</span>
-          <span class="db-stack"><i class="ok" style="width:${100 * o / n}%"></i><i class="no" style="width:${100 * (n - o) / n}%"></i></span>
-          <small><b class="text-success">${o}</b> / <b class="text-danger">${n - o}</b></small></div>`;
-      }).join('');
-    };
-
+    const peakTxt = peak && peak.n ? `الذروة: ${DAYS[peak.d]} ${String(peak.h).padStart(2, '0')}:00 (${peak.n} شعبة)` : '';
+    // the panels in four tabs, each one screen; the KPI band stays above them. All tabs are in the page (print shows all).
+    let tab = st.dtab;
+    if (!tab) { try { tab = localStorage.getItem('tt-dtab') || ''; } catch (e) { /* not kept */ } }
+    if (!['week', 'units', 'people', 'cap'].includes(tab)) tab = 'week';
+    const TABS = [['week', 'bi-calendar3', 'الأسبوع', '#901d23', ''], ['units', 'bi-bank2', byDept ? 'الأقسام' : 'الكليات', '#4a5bd4', fmtN(units.length)],
+      ['people', 'bi-person-workspace', 'المدرسون والقاعات', '#7b4bb0', fmtN(loads.length)], ['cap', 'bi-exclamation-triangle', 'السعة', '#c0392b', over.length ? fmtN(over.length) : '']];
+    const pane = (k, cls, html) => `<div class="db-pane ${cls}" data-dpane="${k}" ${k === tab ? '' : 'hidden'}>${html}</div>`;
     return `<div class="db">${kpis}
-      <div class="db-grid">
-        ${panel('bi-bank2', byDept ? `الشعب حسب القسم – ${esc(st.fac)}` : 'الشعب حسب الكلية', 'انقر شريطاً لعرض شعبه', hbars(unitItems), 'w2')}
-        ${panel('bi-calendar-week', 'الشعب حسب اليوم', 'شعب لها لقاء مجدول في اليوم', cols(dayItems))}
-        ${panel('bi-clock', 'أوقات البداية', 'عدد الشعب التي تبدأ في كل وقت', cols(timeItems, { dense: true }), 'w2')}
-        ${panel('bi-broadcast', 'أنماط التدريس', 'عدد اللقاءات الأسبوعية', hbars(modeItems, { fmt: x => `${fmtN(x.value)} <small>(${pct(x.value, allM.length)}%)</small>` }))}
-        ${panel('bi-speedometer2', 'الامتلاء حسب القسم', 'المسجلون ÷ السعة · الأحمر = ممتلئ أو أكثر', hbars(fillItems, { fmt: x => x.value + '%' }), 'w2')}
-        ${panel('bi-toggle-on', 'المفتوحة والمغلقة', '<span class="text-success">■ مفتوحة</span> <span class="text-danger">■ مغلقة</span>',
-          split(s => s.degree, 'الدرجة') + '<hr class="my-2">' + split(s => s.activity, 'النشاط') + '<hr class="my-2">' + split(s => s.study_type, 'نوع الدراسة'))}
-        ${panel('bi-person-workspace', 'توزيع عبء التدريس', 'عدد المدرسين حسب ساعاتهم الأسبوعية المجدولة',
-          cols(loadItems) + `<div class="db-stats"><span>الوسيط <b>${median.toFixed(1).replace(/\.0$/, '')}</b> س</span><span>المتوسط <b>${avg.toFixed(1)}</b> س</span>
-            <span>الأعلى <b>${sorted.length ? sorted[sorted.length - 1] : 0}</b> س</span><span><b>${loads.length}</b> مدرس</span></div>`)}
-        ${panel('bi-door-open', 'القاعات الأكثر إشغالاً', 'أعلى 10 · ساعات أسبوعية', hbars(roomItems, { fmt: x => x.value + ' س' }))}
-        ${panel('bi-exclamation-triangle', 'شعب تجاوزت السعة', over.length ? `${over.length} شعبة · الأعلى تجاوزاً أولاً · انقر للتفاصيل` : '', watchRows || '<p class="text-muted small mb-0">لا توجد شعب تجاوزت سعتها.</p>')}
-      </div>
-      <p class="small text-muted mt-2 mb-0"><i class="bi bi-info-circle"></i> كل الأرقام من ${fmtN(list.length)} شعبة تطابق التصفية الحالية. ساعات المدرسين والقاعات من كل شعبهم (بلا تكرار للشعب المدرَّسة معاً)، والمحاضرات غير المتزامنة لا تُحسب في الأوقات لأنه لا وقت حضور ثابت لها.</p>
+      <div class="db-tabs" role="tablist">${TABS.map(([k, icon, t, c, n]) => `<button type="button" role="tab" class="db-tab${k === tab ? ' on' : ''}" data-dtab="${k}" aria-selected="${k === tab}" style="--c:${c}">
+        <i class="bi ${icon}"></i><span>${t}</span>${n ? `<em>${n}</em>` : ''}</button>`).join('')}</div>
+      ${pane('week', 'g21', panel('bi-calendar3', 'الأسبوع ساعةً بساعة', 'عدد الشعب في كل ساعة من كل يوم · انقر اليوم لعرض شعبه', heat, 'db-weekp', peakTxt ? `<span class="db-tag">${peakTxt}</span>` : '')
+        + panel('bi-broadcast', 'أنماط التدريس', `${fmtN(allM.length)} لقاءً أسبوعياً`, modeBody))}
+      ${pane('units', 'g21', panel('bi-bank2', byDept ? 'الأقسام' : 'الكليات', `الشعب والمدرسون والمقاعد${byDept && st.fac ? ' · ' + esc(st.fac) : ''} · انقر الاسم لعرض شعبه`, unitBody)
+        + panel('bi-toggle-on', 'المفتوحة والمغلقة', `${fmtN(list.filter(s => s.status === 'مفتوحة').length)} مفتوحة من ${fmtN(list.length)}`, statusBody))}
+      ${pane('people', 'g11', panel('bi-person-workspace', 'عبء التدريس', 'عدد المدرسين حسب ساعاتهم الأسبوعية المجدولة', loadBody)
+        + panel('bi-door-open', 'القاعات الأكثر إشغالاً', 'ساعات الإشغال الأسبوعية · أعلى 10', roomBody))}
+      ${pane('cap', 'g111', panel('bi-exclamation-triangle', 'تجاوزت السعة', over.length ? `${fmtN(over.length)} شعبة · انقر للتفاصيل` : 'المسجلون أكثر من السعة', overBody)
+        + panel('bi-hourglass-split', 'ممتلئة أو قاربت', near.length ? `${fmtN(near.length)} شعبة (90% فأكثر)` : 'امتلأ 90% منها فأكثر', nearBody)
+        + panel('bi-speedometer2', `الامتلاء حسب ${byDept ? 'القسم' : 'الكلية'}`, 'المسجلون ÷ السعة · انقر الاسم لعرض شعبه', fillBody))}
+      <p class="db-note"><i class="bi bi-info-circle"></i> كل الأرقام من ${fmtN(list.length)} شعبة تطابق التصفية الحالية. ساعات المدرسين والقاعات من كل شعبهم (بلا تكرار للشعب المدرَّسة معاً)، والمحاضرات غير المتزامنة لا تُحسب في الأوقات لأنه لا وقت حضور ثابت لها.</p>
     </div>`;
   }
   // one floating tooltip for every [data-tip] on the dashboard
@@ -1297,11 +1387,13 @@
     $('#tt-panel').innerHTML = `<form class="card mb-3" id="tt-filters" onsubmit="return false">
       <div class="card-header d-flex justify-content-between align-items-center"><span><i class="bi bi-funnel-fill"></i> التصفية</span>${active.length || st.q ? '<a href="#" data-clear="all" class="small">مسح الكل</a>' : ''}</div>
       <div class="card-body d-grid gap-2">
+        ${window.UOP_TERM ? UOP_TERM.field('mb-0') : ''}
         <div class="input-group input-group-sm"><span class="input-group-text"><i class="bi bi-search"></i></span>
           <input class="form-control" name="q" value="${esc(st.q)}" placeholder="رمز أو اسم مقرر، مدرس، قاعة…"></div>
         <div class="form-check form-switch small"><input class="form-check-input" type="checkbox" id="f-seats" ${st.seats ? 'checked' : ''}><label class="form-check-label" for="f-seats">فيها مقاعد متاحة فقط</label></div>
         ${select('fac', 'الكلية', st, 'كل الكليات')}
         ${select('dept', 'القسم', st, st.fac ? 'كل أقسام الكلية' : 'كل الأقسام')}
+        ${deptExtras(st)}
         <div class="row g-2"><div class="col-6">${select('deg', 'الدرجة العلمية', st, 'الكل')}</div><div class="col-6">${select('type', 'نوع الدراسة', st, 'الكل')}</div></div>
         <div class="row g-2"><div class="col-6">${select('act', 'النشاط', st, 'الكل')}</div><div class="col-6">${select('status', 'الحالة', st, 'الكل')}</div></div>
         <div class="row g-2"><div class="col-6">${select('day', 'اليوم', st, 'كل الأيام')}</div><div class="col-6">${select('time', 'وقت البداية', st, 'كل الأوقات')}</div></div>
@@ -1310,7 +1402,11 @@
         <div class="row g-2"><div class="col-7">${select('room', 'القاعة', st, 'كل القاعات')}</div><div class="col-5">${select('sec', 'الشعبة', st, 'الكل')}</div></div>
         ${instSelect(st)}
       </div></form>`;
-    const chips = active.map(k => `<a href="#" data-clear="${k}" class="badge rounded-pill text-bg-light border text-decoration-none filter-chip">${k === 'seats' ? 'مقاعد متاحة' : F.find(f => f[0] === k)[1] + ': ' + esc(label(k, st[k]))} <i class="bi bi-x-circle-fill"></i></a>`).join(' ');
+    const chips = active.map(k => `<a href="#" data-clear="${k}" class="badge rounded-pill text-bg-light border text-decoration-none filter-chip">${k === 'seats' ? 'مقاعد متاحة' : F.find(f => f[0] === k)[1] + ': ' + esc(label(k, st[k]))} <i class="bi bi-x-circle-fill"></i></a>`).join(' ')
+      + st.xdept.map(d => ` <a href="#" data-unx="${esc(d)}" class="badge rounded-pill text-bg-light border text-decoration-none filter-chip">+ ${esc(d)} <i class="bi bi-x-circle-fill"></i></a>`).join('')
+      + (st.mine ? ' <a href="#" data-clear="mine" class="badge rounded-pill text-bg-light border text-decoration-none filter-chip">+ شعب مدرسي القسم بأقسام أخرى <i class="bi bi-x-circle-fill"></i></a>' : '');
+    // the department's own instructors' sections that the other filters would show but the department hides
+    const missed = st.dept && !st.mine && !st.inst ? elsewhere(st).filter(s => !matches(s, st) && matches(s, Object.assign({}, st, { mine: '1' }))).length : 0;
     const views = [['dash', 'bi-speedometer', 'لوحة المؤشرات'], ['table', 'bi-table', 'جدول'], ['cards', 'bi-grid-3x2-gap-fill', 'بطاقات'], ['courses', 'bi-journal-bookmark', 'حسب المقرر'], ['grid', 'bi-calendar-week', 'مصفوفة أسبوعية'], ['inst', 'bi-person-lines-fill', 'جدول المدرسين'], ['college', 'bi-building', 'جدول الكلية'], ['free', 'bi-hourglass-split', 'أوقات الفراغ'], ['mx', 'bi-grid-3x3', 'مصفوفات جاهزة']];
     $('#tt-toolbar').innerHTML = `<div class="card mb-3 no-print"><div class="card-body py-2 d-flex flex-wrap gap-2 align-items-center tt-tbar">
       <button type="button" class="btn btn-sm btn-outline-primary d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#fpanel" aria-controls="fpanel"><i class="bi bi-funnel-fill"></i> التصفية${active.length ? ` <span class="badge text-bg-primary">${active.length}</span>` : ''}</button>
@@ -1328,7 +1424,8 @@
             <li><a class="dropdown-item" href="#" data-export="json"><i class="bi bi-filetype-json"></i> JSON</a></li>
             <li><hr class="dropdown-divider"></li>
             <li><a class="dropdown-item" href="#" data-export="print"><i class="bi bi-printer"></i> طباعة / PDF</a></li></ul></div>
-      </div></div></div>`;
+      </div></div>
+      ${missed ? `<div class="tt-missed"><i class="bi bi-info-circle"></i> ${missed === 1 ? 'شعبة واحدة' : missed + ' شعب'} لمدرسي القسم تضعها البوابة تحت أقسام أخرى (مثل مشروع التخرج والتدريب الميداني). <a href="#" data-mine>إظهارها</a></div>` : ''}</div>`;
     $('#tt-results').innerHTML = st.view === 'dash' ? dashView(list, st) : st.view === 'free' ? freeView(st) : st.view === 'mx' ? matrixView(list, st) : !list.length ? '<div class="card"><div class="card-body text-center text-muted py-5"><i class="bi bi-search fs-2 d-block mb-2"></i>لا توجد شعب تطابق التصفية الحالية.</div></div>'
       : st.view === 'cards' ? cardsView(list, st) : st.view === 'courses' ? coursesView(list, st) : st.view === 'grid' ? gridView(list, st) : st.view === 'inst' ? instView(list, st) : st.view === 'college' ? collegeView(list, st) : tableView(list, st);
     bind(list, st);
@@ -1346,6 +1443,9 @@
   function set(changes) {
     const st = Object.assign(readState(), changes);
     if ('fac' in changes) st.dept = '';
+    if (('fac' in changes || 'dept' in changes) && !('xdept' in changes)) st.xdept = [];
+    if (!st.dept) { st.xdept = []; st.mine = ''; }
+    else st.xdept = (st.xdept || []).filter(d => d !== st.dept);
     if (!('page' in changes)) st.page = 1;
     writeState(st);
     render();
@@ -1355,12 +1455,20 @@
     const f = $('#tt-filters');
     f.querySelectorAll('select').forEach(el => el.addEventListener('change', () => set({ [el.name]: el.value })));
     $('#f-seats').addEventListener('change', e => set({ seats: e.target.checked ? 'free' : '' }));
+    const mine = $('#f-mine');
+    if (mine) mine.addEventListener('change', e => set({ mine: e.target.checked ? '1' : '' }));
+    document.querySelectorAll('[data-mine]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); set({ mine: '1' }); }));
+    f.querySelectorAll('[data-xdept]').forEach(b => b.addEventListener('change', () => {
+      const d = b.dataset.xdept, cur = st.xdept.filter(x => x !== d);
+      set({ xdept: b.checked ? cur.concat(d) : cur });
+    }));
+    document.querySelectorAll('[data-unx]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); set({ xdept: st.xdept.filter(x => x !== a.dataset.unx) }); }));
     const q = f.querySelector('input[name=q]');
     q.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(() => set({ q: q.value }), 250); });
     $('#tt-top-q').value = st.q;
     document.querySelectorAll('[data-clear]').forEach(a => a.addEventListener('click', e => {
       e.preventDefault();
-      set(a.dataset.clear === 'all' ? Object.assign(Object.fromEntries(['q', ...FK, 'seats'].map(k => [k, ''])), { ppl: null }) : { [a.dataset.clear]: '' });
+      set(a.dataset.clear === 'all' ? Object.assign(Object.fromEntries(['q', ...FK, 'seats'].map(k => [k, ''])), { ppl: null, xdept: [], mine: '' }) : { [a.dataset.clear]: '' });
     }));
     document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => set({ view: b.dataset.view })));
     document.querySelectorAll('[data-rows]').forEach(b => b.addEventListener('click', () => set({ rows: b.dataset.rows })));
@@ -1427,6 +1535,13 @@
     document.querySelectorAll('[data-export]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); exportAs(a.dataset.export, list); }));
     if (st.view === 'free') bindFree(st);
     if (st.view === 'dash') bindTips();
+    document.querySelectorAll('[data-dtab]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.dtab;
+      document.querySelectorAll('[data-dtab]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+      document.querySelectorAll('[data-dpane]').forEach(p => { p.hidden = p.dataset.dpane !== k; });
+      try { localStorage.setItem('tt-dtab', k); } catch (e) { /* not kept */ }
+      writeState(Object.assign(readState(), { dtab: k }));
+    }));
     document.querySelectorAll('[data-mx]').forEach(b => b.addEventListener('click', () => set({ mx: b.dataset.mx })));
     document.querySelectorAll('[data-mxday]').forEach(b => b.addEventListener('click', () => set({ mxday: b.dataset.mxday })));
     const mxc = $('#mx-csv');
@@ -1593,8 +1708,8 @@
     @media (min-width: 992px) { #tt-layout.tt-wide > aside { display: none; } #tt-layout.tt-wide > section { flex: 0 0 100%; width: 100%; max-width: 100%; } }
     .tt-tbar .btn-group .btn { padding: .25rem .55rem; font-size: .8rem; white-space: nowrap; } .tt-tbar .dropdown > .btn { white-space: nowrap; }
     .tt-chips { display: inline-flex; gap: .3rem; min-width: 0; overflow: hidden; }
-    @media (min-width: 1200px) { .tt-tbar { flex-wrap: nowrap !important; } .tt-tbar > .ms-auto { flex: none; flex-wrap: nowrap !important; } .tt-tbar .btn-group { flex-wrap: nowrap !important; } .tt-chips { flex: 1 1 auto; } .tt-chips .filter-chip { white-space: nowrap; flex: none; } }
-    @media (min-width: 1200px) and (max-width: 1599px) { .tt-tbar .btn-group .btn { padding: .25rem .4rem; font-size: .76rem; } .tt-tbar .btn-group .btn i { display: none; } }
+    .tt-chips { flex: 1 1 auto; } .tt-chips .filter-chip { white-space: nowrap; flex: none; }
+    /* row 1: count and filter chips; row 2 (app.css): sort, the views and export — the views wrap rather than widen the page */
     .tt-widebtn.btn-outline-secondary, .fc-widebtn { border-color: #d5cdbd; color: #3c474c; } .tt-widebtn:hover, .fc-widebtn:hover { background: #fbf0f0; color: #7a1a1f; border-color: #c98f92; }
     .fc-find { width: 15rem; }
     .fc-table { font-size: .78rem; border-collapse: separate; border-spacing: 0; margin: 0; }
@@ -2015,7 +2130,10 @@
   }
   function showUpdated(d) {
     const upd = new Date(d.updated).toLocaleDateString('ar-JO-u-nu-latn', { year: 'numeric', month: 'numeric', day: 'numeric' });
-    $('#tt-updated').innerHTML = `آخر تغيير ${ago(d.updated)} (${upd}) · يُراجَع كل ساعة`;
+    // two different times: when the site last read the portal (the last run of the update workflow, from GitHub's public
+    // API) and when the timetable last changed (data.updated). The schedule is GitHub's: it runs several times a day.
+    $('#tt-updated').innerHTML = `آخر تغيير في الجدول ${ago(d.updated)} (${upd})<span id="tt-checked"></span>`;
+    runInfo().then(showChecked);
     // a semester the portal no longer shows is a saved copy (data/terms/, see assets/term.js), not re-read every hour
     if (window.UOP_TERM) window.UOP_TERM.index.then(ix => {
       const t = ix && ix.portal && ix.terms.find(x => x.updated === d.updated && x.id !== ix.portal), now = t && ix.terms.find(x => x.id === ix.portal);
@@ -2024,7 +2142,28 @@
     $('#foot-count').textContent = `${d.count} شعبة · ${d.term}`;
     $('#foot-updated').textContent = 'آخر تغيير ' + ago(d.updated);
   }
+  // the last run of the update workflow (public API, no key; kept 5 minutes so a visitor makes few calls)
+  const RUNS = 'https://api.github.com/repos/marafah/uopstaff/actions/workflows/update-data.yml/runs?per_page=1&exclude_pull_requests=true';
+  async function runInfo(fresh) {
+    try {
+      const c = JSON.parse(sessionStorage.getItem('tt-run') || 'null');
+      if (!fresh && c && Date.now() - c.at < 300000) return c.run;
+    } catch (e) { /* not kept */ }
+    try {
+      const r = (await fetch(RUNS, { cache: 'no-store' }).then(x => x.ok ? x.json() : null) || {}).workflow_runs || [];
+      const run = r[0] ? { status: r[0].status, started: r[0].run_started_at || r[0].created_at, ended: r[0].updated_at, ok: r[0].conclusion } : null;
+      try { sessionStorage.setItem('tt-run', JSON.stringify({ at: Date.now(), run })); } catch (e) { /* not kept */ }
+      return run;
+    } catch (e) { return null; }
+  }
+  const running = run => run && run.status !== 'completed';
+  function showChecked(run) {
+    const el = $('#tt-checked'); if (!el) return;
+    el.innerHTML = !run ? '' : running(run) ? ' · <b class="tt-live"><span class="spinner-grow spinner-grow-sm"></span> مراجعة البوابة جارية الآن</b>'
+      : ` · آخر مراجعة للبوابة ${ago(run.ended)}`;
+  }
   // the button reloads the latest verified copy (the portal itself cannot be read from a browser: no CORS, session-bound)
+  let WATCHING = false;
   async function refresh(btn) {
     const old = btn.innerHTML;
     btn.disabled = true;
@@ -2033,9 +2172,24 @@
       const d = await fetch('data/timetable.json?t=' + Date.now(), { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
       const changed = d.updated !== DATA.updated;
       load(d);
+      const run = await runInfo(true);
+      showChecked(run);
       btn.classList.add('done');
-      btn.innerHTML = `<i class="bi bi-check2-circle"></i> ${changed ? 'تم تحميل نسخة أحدث' : 'الجدول محدَّث'}`;
+      btn.innerHTML = `<i class="bi bi-check2-circle"></i> ${changed ? 'تم تحميل نسخة أحدث' : running(run) ? 'مراجعة جارية…' : 'هذه أحدث نسخة'}`;
       setTimeout(() => { btn.classList.remove('done'); btn.innerHTML = old; btn.disabled = false; }, 3500);
+      // a review of the portal is under way: wait for it and load its result as soon as it is published
+      if (running(run) && !WATCHING) {
+        WATCHING = true;
+        const tick = async () => {
+          const r = await runInfo(true); showChecked(r);
+          if (running(r)) return setTimeout(tick, 60000);
+          await new Promise(ok => setTimeout(ok, 90000));   // the site is rebuilt about a minute after the run
+          const n = await fetch('data/timetable.json?t=' + Date.now(), { cache: 'no-store' }).then(x => x.json()).catch(() => null);
+          WATCHING = false;
+          if (n && n.updated !== DATA.updated) load(n);
+        };
+        setTimeout(tick, 60000);
+      }
     } catch (e) {
       btn.innerHTML = old;
       btn.disabled = false;

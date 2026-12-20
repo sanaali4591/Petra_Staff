@@ -1,6 +1,11 @@
 /* Shared pieces for the instructor, planner, now and trends pages (same data and look as the timetable page). */
 window.UOP = (function () {
   'use strict';
+  // clickjacking: the pages where one signs in or publishes are never shown inside another site's frame
+  if (window.top !== window.self && /\/(screen-posts|exams|research|finance)[^/]*\.html$/.test(location.pathname)) {
+    document.documentElement.style.display = 'none';
+    try { window.top.location = window.self.location.href; } catch (e) { /* a frame that blocks it: the page stays hidden */ }
+  }
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = s => String(s || '').toLowerCase().replace(/[ً-ْـ]/g, '').replace(/[إأآا]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
@@ -126,7 +131,7 @@ window.UOP = (function () {
     if (y) y.textContent = new Date().getFullYear();
   }
   // modal reused by the pages (same look as the timetable's section dialog)
-  function modal(title, body) {
+  function modal(title, body, opts) {
     let dlg = $('#pgModal');
     if (!dlg) {
       document.body.insertAdjacentHTML('beforeend', `<div class="modal fade" id="pgModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
@@ -134,6 +139,8 @@ window.UOP = (function () {
         <div class="modal-body" id="pgModalB"></div></div></div></div>`);
       dlg = $('#pgModal');
     }
+    dlg.querySelector('.modal-dialog').classList.toggle('modal-xl', !!(opts && opts.wide));
+    dlg.querySelector('.modal-dialog').classList.toggle('modal-lg', !(opts && opts.wide));
     $('#pgModalT').innerHTML = title;
     $('#pgModalB').innerHTML = body;
     bootstrap.Modal.getOrCreateInstance(dlg).show();

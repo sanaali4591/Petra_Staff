@@ -1,8 +1,11 @@
 /* Announcements on the building and service screens (screen.html?b=...), posted from «إعلانات الشاشات»
-   (screen-posts.html) and approved there. Read from data/screen_posts.json every 3 minutes:
+   (screen-posts.html) and approved there. Read from data/screen_posts.json every minute:
      - ticker  : one-line news in a strip above the footer (one line at a time, every 8 seconds)
      - notice / event / poster : every few minutes (per screen setting, 3 by default) they cover the screen's middle area
                  for 15 seconds, then the normal screen is back; header, clock and footer always stay
+     - exams   : an exam timetable (data/screens/exams/<id>.json, put there by the site admin from the committee's
+                 file): in the same rotation, the exams still to come today (or the next exam day), page after page;
+                 its account stops or withdraws it like any other post
      - urgent  : a red strip under the header while it is active (admin only)
      - alert   : the site admin's emergency message; covers the middle area until it is cleared
    Nothing is added when no announcement is meant for this screen, when the admin set the screen to «كما هي» (no
@@ -20,6 +23,7 @@
     notice: { t: 'إعلان', ic: 'bi-card-text', d: 'بطاقة بعنوان ونص، تظهر دورياً' },
     poster: { t: 'بوستر', ic: 'bi-image', d: 'صورة أو ملصق يملأ وسط الشاشة دورياً' },
     event: { t: 'فعالية', ic: 'bi-calendar-event', d: 'فعالية بموعد وعدّ تنازلي و QR' },
+    exams: { t: 'جدول امتحانات', ic: 'bi-clipboard-check', d: 'امتحانات اليوم واللاحقة، صفحة بعد صفحة (يرفعه مسؤول الموقع)' },
     urgent: { t: 'تنبيه عاجل', ic: 'bi-exclamation-triangle-fill', d: 'شريط أحمر دائم تحت العنوان (للمسؤول)' } };
   const TONES = { info: ['#0e7490', 'أزرق'], gold: ['#b7791f', 'ذهبي'], maroon: ['#9e1f27', 'عنابي'], green: ['#15803d', 'أخضر'], violet: ['#6d28d9', 'بنفسجي'] };
   const ICONS = ['bi-megaphone', 'bi-info-circle', 'bi-calendar-event', 'bi-mortarboard', 'bi-trophy', 'bi-people', 'bi-briefcase', 'bi-journal-text',
@@ -56,6 +60,104 @@
     if (n === 1) return { big: 'غداً', small: at.slice(11), line: '' };
     if (now.min < m) { const left = m - now.min; return left >= 60 ? { big: String(Math.round(left / 60)), small: Math.round(left / 60) <= 10 ? 'ساعات' : 'ساعة', line: 'اليوم · بعد' } : { big: String(left), small: 'دقيقة', line: 'بعد' }; }
     return { big: 'الآن', small: 'جارية', line: '' };
+  }
+  // ---- the exam timetable of an «exams» post: loaded once per file, then the exams still to come today (or the next day)
+  const EXC = {}, EXPER = 7;
+  const safeEx = u => /^data\/screens\/exams\/[A-Za-z0-9._-]+\.json$/.test(u || '') ? u : '';
+  function exLoad(p) {
+    const f = safeEx(p && p.file); if (!f) return Promise.resolve(null);
+    if (!EXC[f]) EXC[f] = fetch(f, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(x => { EXC[f].data = x && Array.isArray(x.exams) ? x : null; return EXC[f].data; }).catch(() => null);
+    return EXC[f];
+  }
+  const exData = p => { const c = EXC[safeEx(p && p.file)]; return c ? c.data : undefined; };
+  function exView(p, now) {
+    const X = exData(p); if (!X) return null;
+    let L = X.exams.filter(e => e.d === now.iso && toMin(e.t) > now.min), day = now.iso;
+    if (!L.length) { day = (X.days || []).find(d => d > now.iso); L = day ? X.exams.filter(e => e.d === day) : []; }
+    if (!L.length) return null;
+    L = L.slice().sort((a, b) => toMin(a.f) - toMin(b.f) || String(a.c).localeCompare(String(b.c)));
+    // pages of two columns; every room is listed, so an exam in many rooms takes more of its column
+    const w = e => 1 + 0.3 * Math.ceil(Math.max(0, (e.r || []).length - 9) / 14), pages = [];
+    let pg = [[], []], col = 0, used = 0;
+    L.forEach(e => { if (used + w(e) > EXPER && used) { if (col) { pages.push(pg); pg = [[], []]; col = 0; } else col = 1; used = 0; } pg[col].push(e); used += w(e); });
+    pages.push(pg);
+    return { X, day, today: day === now.iso, L, pages };
+  }
+  // the exams board: while an «exams» post is live on this screen it holds the middle area (not in the rotation):
+  // on the right what is running now (or the countdown to the next exam), on the left every exam still to come today
+  // grouped by time, page after page, and the next exam days along the bottom
+  // the texts its account sets from «إعلانات الشاشات» (empty alert / tip = not shown; soon = 0: no red alert)
+  const exGo = p => p.go == null ? 'ادخل قاعتك الآن' : p.go;
+  const exTips = p => Array.isArray(p.tips) ? p.tips.filter(Boolean) : p.tip != null ? [p.tip].filter(Boolean) : ['احضر قبل الامتحان بـ15 دقيقة', 'أحضر هويتك الجامعية معك'];
+  const exTip = p => exTips(p).join('\n');
+  const exSoon = p => p.soon == null ? 15 : +p.soon;
+  const mn = m => (window.UOP && window.UOP.mins) ? window.UOP.mins(m) : m + ' دقيقة';
+  const dd = d => `${WD[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8)}/${+d.slice(5, 7)}`;
+  const chips = e => (e.r || []).map((r, i) => `<bdi dir="ltr" style="--i:${i}">${esc(r)}</bdi>`).join('');
+  function boardHTML(p, now) {
+    const v = exView(p, now), X = exData(p);
+    if (!v) return '';
+    const run = v.today ? v.L.filter(e => toMin(e.f) <= now.min) : [], up = v.L.filter(e => !run.includes(e)), first = up[0];
+    const meta = e => `<bdi dir="ltr">${esc(e.c)}</bdi>${(e.s || []).length ? ` · شعبة ${esc(e.s.join('، '))}` : ''}${e.k ? ` · ${e.k} طالب` : ''}`;
+    let hero;
+    if (run.length) {
+      hero = `<div class="xb-ht"><i class="xb-dot"></i> جارٍ الآن <span>${run.length}</span></div>
+        ${run.slice(0, 3).map(e => { const a = toMin(e.f), b = toMin(e.t); return `<div class="xb-run"><b>${esc(e.n)}</b><small>${meta(e)}</small>
+          <div class="xb-chips">${chips(e)}</div><div class="xb-bar"><em style="width:${Math.round(100 * (now.min - a) / Math.max(1, b - a))}%"></em></div>
+          <div class="xb-left"><bdi dir="ltr">${esc(e.f)} – ${esc(e.t)}</bdi><span>ينتهي بعد ${mn(b - now.min)}</span></div></div>`; }).join('')}
+        <div class="xb-more" data-kind="run" data-total="${run.length}"></div>
+        ${first && v.today ? `<div class="xb-nx"><i class="bi bi-hourglass-split"></i> التالي <bdi dir="ltr">${esc(first.f)}</bdi> بعد ${mn(toMin(first.f) - now.min)}</div>` : ''}`;
+    } else {
+      const left = v.today ? toMin(first.f) - now.min : null, slot = up.filter(e => e.f === first.f), soon = left != null && left <= exSoon(p);
+      hero = `${soon && exGo(p) ? `<div class="xb-go"><i class="bi bi-door-open-fill"></i> ${esc(exGo(p))}</div>` : ''}<div class="xb-ht gold"><i class="bi bi-alarm"></i> ${v.today ? 'الامتحان القادم' : 'أقرب يوم امتحانات'}</div>
+        <div class="xb-cd">${v.today ? `<small>يبدأ بعد</small><b>${left >= 60 ? Math.floor(left / 60) + '<em>س</em> ' + (left % 60) + '<em>د</em>' : left + '<em>دقيقة</em>'}</b>`
+          : `<b class="day">${esc(dd(v.day))}</b>`}<span>الساعة <bdi dir="ltr">${esc(first.f)}</bdi> · ${slot.length} ${slot.length > 2 && slot.length < 11 ? 'امتحانات' : 'امتحان'}</span></div>
+        ${slot.slice(0, 3).map(e => `<div class="xb-run soon"><b>${esc(e.n)}</b><small>${meta(e)}</small><div class="xb-chips">${chips(e)}</div></div>`).join('')}
+        <div class="xb-more" data-kind="slot" data-total="${slot.length}"></div>`;
+    }
+    // every exam still to come (running ones too), grouped by start time, in pages
+    const groups = []; v.L.forEach(e => { const g = groups[groups.length - 1]; if (g && g.f === e.f) g.L.push(e); else groups.push({ f: e.f, L: [e] }); });
+    const pages = [groups];   // one page here; fitBoard() splits it into pages by what really fits on this screen
+    const row = e => { const r = v.today && toMin(e.f) <= now.min; return `<div class="xb-e${r ? ' run' : ''}"><div><b>${esc(e.n)}${r ? ' <em>جارٍ</em>' : ''}</b><small>${meta(e)} · حتى <bdi dir="ltr">${esc(e.t)}</bdi></small></div><div class="xb-chips sm">${chips(e)}</div></div>`; };
+    const list = pages.map((pg, i) => `<div class="xb-pg${i ? '' : ' on'}">${pg.map(g => `<div class="xb-g" data-f="${esc(g.f)}"><div class="xb-gt"><bdi dir="ltr">${esc(g.f)}</bdi></div><div class="xb-gl">${g.L.map(row).join('')}</div></div>`).join('')}</div>`).join('');
+    return `<div class="pp-slide xb"><div class="xb-top"><span class="xb-badge"><i class="bi bi-clipboard-check"></i> ${esc(p.title || X.title || 'الامتحانات')}</span>
+        <b>${v.today ? 'امتحانات اليوم' : 'الامتحانات القادمة'} · ${esc(dd(v.day))}</b><span class="xb-cnt">${v.L.length} امتحاناً<span class="xb-pages" hidden> · صفحة <span class="xb-pn">1</span>/<span class="xb-pt">1</span></span></span></div>
+      <div class="xb-body"><section class="xb-hero${run.length ? ' live' : ''}${!run.length && v.today && up.length && toMin(up[0].f) - now.min <= exSoon(p) ? ' soon' : ''}">${hero}</section><section class="xb-list">${list}</section></div>
+      ${p.help ? `<div class="xb-help"><span class="xb-hic"><i class="bi bi-headset"></i></span><span>${esc(p.help)}</span></div>` : ''}
+      ${exTips(p).length ? `<div class="xb-ins"><span class="xb-iic"><i class="bi bi-megaphone-fill"></i> تعليمات</span><div class="xb-it">${exTips(p).map((t, i) => `<span class="${i ? '' : 'on'}">${esc(t)}</span>`).join('')}</div>${exTips(p).length > 1 ? `<span class="xb-idots">${exTips(p).map((t, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</span>` : ''}</div>` : ''}</div>`;
+  }
+  // what fits: the right panel keeps the cards that fit whole (the others are in the list, said in one line); the list
+  // is cut into pages where a page is full, an exam never split, its time repeated at the top of the next page
+  function fitBoard(el) {
+    const hero = el && el.querySelector('.xb-hero'); if (!hero) return;
+    hero.classList.remove('tight');
+    const over = x => x.scrollHeight > x.clientHeight + 1, cards = [...hero.querySelectorAll('.xb-run')], more = hero.querySelector('.xb-more');
+    const say = () => { if (!more) return; const n = +more.dataset.total - hero.querySelectorAll('.xb-run').length, run = more.dataset.kind === 'run';
+      more.textContent = n <= 0 ? '' : (n === 1 ? (run ? 'وامتحان آخر جارٍ' : 'وامتحان آخر في الموعد نفسه') : n === 2 ? (run ? 'وامتحانان آخران جاريان' : 'وامتحانان آخران في الموعد نفسه')
+        : `و${n} ${n <= 10 ? 'امتحانات' : 'امتحاناً'} ${run ? 'أخرى جارية' : 'أخرى في الموعد نفسه'}`) + (n > 0 ? ' — في القائمة' : '');
+      more.hidden = n <= 0; };
+    // the line «و… أخرى» is written before measuring (it takes room too), and again after each card taken away
+    say();
+    while (over(hero) && cards.length > 1) { cards.pop().remove(); say(); }
+    if (over(hero)) hero.classList.add('tight');
+    if (over(hero) && more) more.hidden = true;
+    const list = el.querySelector('.xb-list'); if (!list) return;
+    const pages = () => [...list.querySelectorAll('.xb-pg')], was = Math.max(0, pages().findIndex(x => x.classList.contains('on')));
+    for (let i = 0; i < pages().length; i++) {
+      const pg = pages()[i]; pages().forEach(x => x.classList.toggle('on', x === pg));
+      let guard = 400;
+      while (over(pg) && pg.querySelectorAll('.xb-e').length > 1 && guard--) {
+        const rows = pg.querySelectorAll('.xb-e'), row = rows[rows.length - 1], g = row.closest('.xb-g');
+        let nx = pages()[i + 1]; if (!nx) { nx = document.createElement('div'); nx.className = 'xb-pg'; list.appendChild(nx); }
+        let ng = nx.firstElementChild;
+        if (!ng || ng.dataset.f !== g.dataset.f) { ng = g.cloneNode(true); ng.querySelector('.xb-gl').innerHTML = ''; nx.insertBefore(ng, nx.firstChild); }
+        ng.querySelector('.xb-gl').insertBefore(row, ng.querySelector('.xb-gl').firstChild);
+        if (!g.querySelector('.xb-e')) g.remove();
+      }
+    }
+    const P = pages(), on = Math.min(was, P.length - 1);
+    P.forEach((x, k) => x.classList.toggle('on', k === on));
+    const box = el.querySelector('.xb-pages'); if (box) { box.hidden = P.length < 2; el.querySelector('.xb-pn').textContent = on + 1; el.querySelector('.xb-pt').textContent = P.length; }
   }
   const when = at => { const d = at.slice(0, 10); return `${WD[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8)}/${+d.slice(5, 7)} · <bdi dir="ltr">${esc(at.slice(11))}</bdi>`; };
   const from = p => p.ownerName ? `<span class="pp-from"><i class="bi bi-person-badge"></i> ${esc(p.ownerName)}</span>` : '';
@@ -111,6 +213,90 @@
       .pp-poster .pp-cap b { font-size: 1.6em; font-weight: 800; } .pp-poster .pp-cap span { display: block; font-size: 1.1em; color: #e2e8ec; }
       .pp-poster .pp-cap .pp-qr { margin-inline-start: auto; }
       .pp-poster .pp-prog { position: absolute; top: 0; inset-inline: 0; border-radius: 0; }
+      .xb { padding: 0 !important; gap: 0 !important; overflow: hidden; background: radial-gradient(circle at 100% 0%, #0c2d4d 0, #13232b 38%, #0a1a20 100%) !important; }
+      .xb-top { display: flex; align-items: center; gap: .9em; padding: .6em 1em; background: linear-gradient(90deg, #6d1219, #9e1f27 45%, #be123c); position: relative; overflow: hidden; }
+      .xb-top::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255,255,255,.22) 50%, transparent 70%); transform: translateX(100%); animation: xbShine 6s ease-in-out infinite; }
+      @keyframes xbShine { 0%, 60% { transform: translateX(100%); } 100% { transform: translateX(-100%); } }
+      .xb-badge { background: #22d3ee; color: #062a36; font-weight: 800; border-radius: 999px; padding: .15em .8em; font-size: .9em; white-space: nowrap; }
+      .xb-top > b { font-size: 1.45em; font-weight: 800; color: #fff; flex: 1; } .xb-cnt { font-weight: 800; color: #fff4d6; font-size: .95em; white-space: nowrap; }
+      .xb-body { flex: 1; min-height: 0; display: grid; grid-template-columns: .9fr 1.6fr; gap: 1em; padding: .9em 1em .5em; }
+      .xb-hero { min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: .6em; background: linear-gradient(160deg, rgba(34,211,238,.16), rgba(255,255,255,.04)); border: 2px solid rgba(34,211,238,.55); border-radius: 18px; padding: .8em 1em; }
+      .xb-hero.live { background: linear-gradient(160deg, rgba(220,38,38,.28), rgba(255,255,255,.04)); border-color: rgba(248,113,113,.7); }
+      .xb-ht { display: flex; align-items: center; gap: .5em; font-size: 1.35em; font-weight: 800; color: #fecaca; } .xb-ht.gold { color: #67e8f9; }
+      .xb-ht span { background: #dc2626; color: #fff; border-radius: 999px; padding: 0 .55em; font-size: .75em; }
+      .xb-dot { width: .7em; height: .7em; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 0 rgba(239,68,68,.7); animation: xbPulse 1.6s infinite; }
+      @keyframes xbPulse { 70% { box-shadow: 0 0 0 .7em rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+      .xb-run { background: rgba(0,0,0,.28); border-radius: 14px; padding: .55em .75em; } .xb-run b { display: block; font-size: 1.3em; line-height: 1.25; }
+      .xb-run small { display: block; color: #d7e0e5; font-size: .82em; margin: .15em 0 .35em; }
+      .xb-chips { display: flex; flex-wrap: wrap; gap: .3em; } .xb-chips bdi { background: #fff; color: #0f172a; font-weight: 800; border-radius: 8px; padding: .05em .45em; font-variant-numeric: tabular-nums; font-size: 1.05em; }
+      .xb-chips.sm bdi { background: rgba(255,255,255,.14); color: #fff; font-size: .88em; padding: 0 .4em; }
+      .xb-bar { height: .45em; background: rgba(255,255,255,.15); border-radius: 999px; overflow: hidden; margin-top: .5em; } .xb-bar em { display: block; height: 100%; background: linear-gradient(90deg, #f87171, #fb7185); }
+      .xb-left { display: flex; justify-content: space-between; font-size: .85em; color: #fecaca; margin-top: .25em; font-weight: 700; }
+      .xb-more { color: #a5f3fc; font-size: .85em; } .xb-nx { margin-top: auto; background: rgba(34,211,238,.15); color: #a5f3fc; border-radius: 12px; padding: .35em .7em; font-weight: 700; }
+      .xb-cd { text-align: center; padding: .2em 0 .3em; } .xb-cd small { display: block; color: #a5f3fc; font-size: 1em; font-weight: 700; }
+      .xb-cd b { display: block; font-size: 3.6em; line-height: 1.05; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; text-shadow: 0 0 .4em rgba(34,211,238,.55); }
+      .xb-cd b.day { font-size: 2.4em; } .xb-cd b em { font-style: normal; font-size: .38em; color: #a5f3fc; margin-inline-start: .1em; }
+      .xb-cd span { color: #e2e8ec; font-size: 1.05em; font-weight: 700; }
+      .xb-run.soon { border-inline-start: 4px solid #22d3ee; }
+      .xb-list { min-height: 0; overflow: hidden; } .xb-pg { display: none; flex-direction: column; gap: .5em; height: 100%; overflow: hidden; } .xb-pg.on { display: flex; } .xb-pg.on.turn { animation: xbIn .6s ease; }
+      @keyframes xbIn { from { opacity: 0; transform: translateY(.6em); } to { opacity: 1; transform: none; } }
+      .xb-g { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); gap: .6em; align-items: start; }
+      .xb-gt { background: linear-gradient(160deg, #22d3ee, #0ea5e9); color: #04212c; font-weight: 800; font-size: 1.25em; border-radius: 12px; text-align: center; padding: .3em 0; font-variant-numeric: tabular-nums; }
+      .xb-gl { display: grid; gap: .35em; min-width: 0; }
+      .xb-e { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: .6em; align-items: center; background: rgba(255,255,255,.07); border-radius: 11px; padding: .3em .7em; }
+      .xb-e > div:first-child { min-width: 0; } .xb-e b { display: block; font-size: 1.08em; line-height: 1.3; }
+      .xb-e b em { font-style: normal; background: #dc2626; color: #fff; border-radius: 999px; padding: 0 .5em; font-size: .7em; vertical-align: middle; }
+      .xb-e small { color: #c9d4da; font-size: .78em; } .xb-e .xb-chips { justify-content: flex-end; max-width: 26em; } .xb-e.run { background: rgba(220,38,38,.2); }
+      .xb-help { display: flex; align-items: center; gap: .7em; margin: 0 1em .5em; padding: .4em .9em; border-radius: 14px; background: linear-gradient(90deg, rgba(109,40,217,.6), rgba(109,40,217,.22)); border: 1.5px solid rgba(196,181,253,.55); font-size: 1.05em; font-weight: 700; color: #f5f3ff; }
+      .xb-hic { flex: none; width: 1.9em; height: 1.9em; border-radius: 50%; background: #7c3aed; display: grid; place-items: center; color: #fff; }
+      .xb-foot { display: flex; align-items: center; gap: .6em; padding: .45em 1em; background: rgba(0,0,0,.3); font-size: .85em; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+      .xb-tip { color: #a5f3fc; font-weight: 700; margin-inline-end: auto; } .xb-next { color: #c9d4da; }
+      .xb-foot > span:not(.xb-tip):not(.xb-next) { background: rgba(255,255,255,.08); border-radius: 999px; padding: .1em .7em; color: #c9d4da; } .xb-foot > span b { color: #fff; margin-inline-end: .35em; }
+            .xb-hero.tight .xb-cd b { font-size: 2.6em; } .xb-hero.tight .xb-run b { font-size: 1.1em; } .xb-hero.tight .xb-chips bdi { font-size: .9em; }
+      .xb-more[hidden] { display: none; }
+      .xb-ins { display: flex; align-items: center; gap: .8em; padding: .5em 1em; background: rgba(0,0,0,.32); border-top: 1px solid rgba(34,211,238,.25); }
+      .xb-iic { flex: none; background: #22d3ee; color: #062a36; font-weight: 800; border-radius: 999px; padding: .15em .8em; font-size: .9em; }
+      .xb-it { flex: 1; position: relative; height: 1.6em; overflow: hidden; font-size: 1.15em; font-weight: 800; color: #ecfeff; }
+      .xb-it > span { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(.9em); transition: opacity .6s, transform .6s; }
+      .xb-it > span.on { opacity: 1; transform: none; }
+      .xb-idots { display: flex; gap: .3em; } .xb-idots i { width: .5em; height: .5em; border-radius: 50%; background: rgba(255,255,255,.25); } .xb-idots i.on { background: #22d3ee; }
+      /* motion: a light running round the panel, the number dropping in each minute, the alarm ringing, rooms popping up, a glint over the card */
+      @property --xa { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+      .xb-hero { position: relative; isolation: isolate; --xc: rgba(34,211,238,.95); }
+      .xb-hero.live, .xb-hero.soon { --xc: rgba(248,113,113,.95); }
+      .xb-hero::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 3px; pointer-events: none; z-index: 2;
+        background: conic-gradient(from var(--xa), transparent 0 70%, var(--xc) 82%, #fff 85%, var(--xc) 88%, transparent 96%);
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: xbSpin 5s linear infinite; }
+      @keyframes xbSpin { to { --xa: 360deg; } }
+      .xb-cd b { animation: xbDrop .8s cubic-bezier(.2, 1.4, .4, 1) both, xbGlow 3s ease-in-out .8s infinite; }
+      @keyframes xbDrop { from { opacity: 0; transform: translateY(-.35em) scale(.85); } to { opacity: 1; transform: none; } }
+      .xb-hero.soon .xb-cd b { animation: xbDrop .8s cubic-bezier(.2, 1.4, .4, 1) both, xbSoonT 2s ease-in-out .8s infinite; }
+      .xb-ht i { display: inline-block; transform-origin: 50% 15%; animation: xbRing 5s ease-in-out infinite; }
+      @keyframes xbRing { 0%, 76%, 100% { transform: none; } 80% { transform: rotate(16deg); } 84% { transform: rotate(-14deg); } 88% { transform: rotate(10deg); } 92% { transform: rotate(-6deg); } }
+      .xb-hero .xb-chips bdi { animation: xbPop .45s cubic-bezier(.2, 1.5, .4, 1) both; animation-delay: calc(.35s + var(--i, 0) * 90ms); }
+      @keyframes xbPop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+      .xb-hero > * { flex-shrink: 0; } .xb-hero .xb-run { position: relative; overflow: hidden; }
+      .xb-hero .xb-run::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,.16) 50%, transparent 65%) no-repeat;
+        background-size: 250% 100%; background-position: 160% 0; animation: xbGlint 6s ease-in-out 1.5s infinite; }
+      @keyframes xbGlint { 0%, 55% { background-position: 160% 0; } 100% { background-position: -60% 0; } }
+      @media (prefers-reduced-motion: reduce) { .xb *, .xb-hero::before, .xb-hero .xb-run::after { animation: none !important; } }
+      /* the countdown breathes slowly; in the last 15 minutes it turns red and pulses once every 2 seconds */
+      .xb-cd b { animation: xbGlow 3s ease-in-out infinite; } @keyframes xbGlow { 50% { text-shadow: 0 0 .55em rgba(34,211,238,.75); } }
+      .xb-hero.soon { background: linear-gradient(160deg, rgba(220,38,38,.35), rgba(255,255,255,.04)); border-color: #f87171; animation: xbSoon 2s ease-in-out infinite; }
+      @keyframes xbSoon { 50% { box-shadow: 0 0 1.6em rgba(239,68,68,.55), inset 0 0 1.2em rgba(239,68,68,.25); border-color: #fecaca; } }
+      .xb-hero.soon .xb-ht.gold, .xb-hero.soon .xb-cd small, .xb-hero.soon .xb-cd b em { color: #fecaca; }
+      .xb-hero.soon .xb-cd b { animation: xbSoonT 2s ease-in-out infinite; } @keyframes xbSoonT { 50% { color: #fecaca; text-shadow: 0 0 .5em rgba(239,68,68,.9); } }
+      .xb-hero.soon .xb-run.soon { border-inline-start-color: #f87171; }
+      .xb-go { align-self: center; background: #dc2626; color: #fff; font-weight: 800; font-size: 1.15em; border-radius: 999px; padding: .2em 1em; animation: xbSoon 2s ease-in-out infinite; }
+      .pp-exams .pp-head .pp-from { color: #e2e8ec; font-weight: 700; }
+      .pp-xpg { display: none; flex: 1; min-height: 0; grid-template-columns: 1fr 1fr; gap: 1em; overflow: hidden; } .pp-xc { display: flex; flex-direction: column; gap: .45em; min-height: 0; }
+      .pp-xpg.on { display: grid; }
+      .pp-xr { display: grid; grid-template-columns: 4.6em minmax(0, 1fr); align-items: center; gap: .7em; background: rgba(255,255,255,.06); border-radius: 12px; padding: .3em .8em; border-inline-start: 4px solid #b7791f; min-height: 0; }
+      .pp-xr.now { border-inline-start-color: #f87171; background: rgba(248,113,113,.14); }
+      .pp-xr .tm { font-weight: 800; color: #fde68a; font-size: 1.15em; font-variant-numeric: tabular-nums; text-align: right; } .pp-xr .tm small { display: block; font-size: .62em; color: #c9d4da; font-weight: 600; }
+      .pp-xr .nm { min-width: 0; } .pp-xr .nm b { display: block; font-size: 1.1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pp-xr .nm small { display: block; color: #c9d4da; font-size: .82em; line-height: 1.45; } .pp-xr .nm .r { color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; } .pp-xr .nm em { color: #fca5a5; font-style: normal; font-weight: 800; }
+      .pp-xft { color: #c9d4da; font-size: .8em; }
       .pp-alert { background: linear-gradient(135deg, #991b1b, #450a0a); justify-content: center; align-items: center; text-align: center; gap: .5em; box-shadow: 0 0 0 4px #fca5a5 inset; }
       .pp-alert i { font-size: 5em; color: #fde68a; animation: ppBlink 1.6s steps(2) infinite; }
       .pp-alert h3 { font-size: 3.4em; font-weight: 800; margin: 0; } .pp-alert p { font-size: 1.8em; margin: 0; color: #fee2e2; white-space: pre-line; max-width: 80%; }
@@ -173,6 +359,16 @@
       return `<div class="pp-slide pp-poster">${src ? `<div class="pp-bg" style="background-image:url('${esc(src)}')"></div><img src="${esc(src)}" alt="">` : '<div class="pp-alert" style="flex:1"><i class="bi bi-image"></i><p>اختر صورة</p></div>'}
         ${prog()}${p.title || p.text || q ? `<div class="pp-cap"><div>${p.title ? `<b>${esc(p.title)}</b>` : ''}${p.text ? `<span>${esc(p.text)}</span>` : ''}</div>${q ? `<div class="pp-qr">${q}<span>امسح الرمز</span></div>` : ''}</div>` : ''}</div>`;
     }
+    if (s.kind === 'exams' && exView(s.p, now)) return boardHTML(s.p, now);
+    if (s.kind === 'exams') {
+      const p = s.p, v = exView(p, now), X = exData(p), dd = d => `${WD[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8)}/${+d.slice(5, 7)}`;
+      const head = `<div class="pp-head"><i class="bi bi-clipboard-check"></i> ${esc(p.title || (X && X.title) || 'جدول الامتحانات')}${v ? ` · ${v.today ? 'اليوم' : 'القادم'} ${dd(v.day)}` : ''}${v ? `<span class="pp-from">${v.L.length} امتحاناً${v.pages.length > 1 ? ` · <span class="pp-xn">1</span>/${v.pages.length}` : ''}</span>` : ''}</div>${prog()}`;
+      if (!v) return `<div class="pp-slide">${head}<div class="pp-alert" style="flex:1"><i class="bi bi-clipboard-check"></i><p>${X === undefined ? 'يُحمَّل الجدول…' : X ? 'لا امتحانات قادمة في هذا الجدول' : 'تعذّر تحميل الجدول'}</p></div></div>`;
+      const row = e => { const run = v.today && toMin(e.f) <= now.min; return `<div class="pp-xr${run ? ' now' : ''}"><span class="tm"><bdi dir="ltr">${esc(e.f)}</bdi><small>حتى <bdi dir="ltr">${esc(e.t)}</bdi></small></span>
+        <span class="nm"><b>${esc(e.n)}${run ? ' <em>· جارٍ الآن</em>' : ''}</b><small><bdi dir="ltr">${esc(e.c)}</bdi>${(e.s || []).length ? ` · شعبة ${esc(e.s.join('، '))}` : ''}${e.k ? ` · ${e.k} طالب` : ''} · ${(e.r || []).length > 1 ? 'القاعات' : 'القاعة'}: ${(e.r || []).map(r => `<bdi class="r" dir="ltr">${esc(r)}</bdi>`).join(' ')}</small></span></div>`; };
+      return `<div class="pp-slide pp-exams">${head}${v.pages.map((pg, i) => `<div class="pp-xpg${i ? '' : ' on'}">${pg.map(c => `<div class="pp-xc">${c.map(row).join('')}</div>`).join('')}</div>`).join('')}
+        <div class="pp-xft"><i class="bi bi-info-circle"></i> احضر قبل الامتحان بـ15 دقيقة ومعك الهوية الجامعية${X && X.from ? ` · الامتحانات ${+X.from.slice(8)}/${+X.from.slice(5, 7)} – ${+X.to.slice(8)}/${+X.to.slice(5, 7)}` : ''}</div></div>`;
+    }
     if (s.kind === 'event') {
       const p = s.p, c = countdown(p.at || now.iso + 'T00:00', now), q = qr(p.link);
       return `<div class="pp-slide" style="--c:${tone(p.tone)}"><div class="pp-head"><i class="bi ${icon(p.icon)}"></i> فعالية${from(p)}</div>${prog()}
@@ -200,7 +396,7 @@
   }
   // the rotation: pinned first, notices two by two (one when long), each event and poster alone
   function slides(posts) {
-    const L = posts.filter(p => ['notice', 'event', 'poster'].includes(p.type)).sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || String(a.start).localeCompare(String(b.start)));
+    const L = posts.filter(p => ['notice', 'event', 'poster', 'exams'].includes(p.type)).sort((a, b) => (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || String(a.start).localeCompare(String(b.start)));
     const out = []; let pair = [];
     L.forEach(p => {
       if (p.type !== 'notice') { out.push({ kind: p.type, p }); return; }
@@ -218,14 +414,15 @@
     const ghost = `<main class="scr-main pp-ghost">${['جارية الآن', 'تبدأ قريباً', 'قاعات شاغرة'].map(t => `<div><b>${t}</b><i></i><i></i><i></i></div>`).join('')}</main>`;
     const foot = `<footer class="scr-foot"><div class="scr-tick" style="color:#9fb0b8">مواعيد قريبة…</div></footer>`;
     let mid = ghost, strip = '', urg = '';
-    if (p.type === 'ticker') strip = tickerHTML([p]);
+    if (p.type === 'exams' && p.show === 'lectures') { /* the usual screen: the board is not shown */ }
+    else if (p.type === 'ticker') strip = tickerHTML([p]);
     else if (p.type === 'urgent') urg = urgentHTML([p]);
     else if (p.type === 'alert') mid = `<div class="pp-ov on" style="--pp-secs:9999s">${alertHTML(p)}</div>`;
     else mid = `<div class="pp-ov on" style="--pp-secs:9999s">${slideHTML(p.type === 'notice' ? { kind: 'notices', items: [p] } : { kind: p.type, p }, now, img)}</div>`;
     const rows = ['auto', urg && 'auto', 'minmax(0,1fr)', strip && 'auto', 'auto'].filter(Boolean).join(' ');
     return `<div class="pp-mockw"><div class="scr pp-mock" style="grid-template-rows:${rows}">${top}${urg}${mid}${strip}${foot}</div></div>`;
   }
-  window.UOP_PP = { SERVICES, LABEL, TYPES, TONES, ICONS, DEF, DAYL, matches, settingsFor, inTarget, isBuilding, slides, slideHTML, mock, css, safeLink };
+  window.UOP_PP = { SERVICES, LABEL, TYPES, TONES, ICONS, DEF, DAYL, matches, settingsFor, inTarget, isBuilding, slides, slideHTML, mock, css, safeLink, exLoad, fitBoard, exGo, exTip, exTips, exSoon };
 
   // ---------------------------------------------------------------- on the screen
   if (!document.getElementById('scr-app')) return;   // not screen.html
@@ -233,7 +430,8 @@
   if (P.get('posts') === 'off') return;   // this screen exactly as it was
   const KEY = (P.get('b') || '').replace(/^مينى\s/, 'مبنى ');
   if (!KEY) return;
-  let CAMPUS, TT, D = null, SCR = null, show = [], tick = [], tk = 0, si = 0, nextAt = Date.now() + 20000, ov = null, rowsWas = '';
+  const phase = () => Math.floor(Date.now() / 60000) % 2;
+  let board = null, boardBoth = false, lastPhase = -1, CAMPUS, TT, D = null, SCR = null, show = [], tick = [], tk = 0, si = 0, nextAt = Date.now() + 20000, ov = null, rowsWas = '';
   const now = () => window.UOP.amman(P.get('at'));
   const load = () => DEMO ? (() => { try { const x = JSON.parse(localStorage.getItem('uop-pp-demo') || 'null'); D = x && x.DATA; } catch (e) { D = null; } draw(); })()
     : fetch('data/screen_posts.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(x => { D = x; draw(); }).catch(() => {});
@@ -267,6 +465,26 @@
     };
     const tm = setInterval(tick, every); tick();
   }
+  let tipAt = 0;
+  function tipTurn(step) {   // the instructions strip: one at a time, the next every 6 seconds (kept across the minute redraw)
+    const L = ov ? ov.querySelectorAll('.xb-it > span') : []; if (!L.length) return;
+    tipAt = (tipAt + step) % L.length; const D = ov.querySelectorAll('.xb-idots i');
+    L.forEach((x, k) => x.classList.toggle('on', k === tipAt)); D.forEach((x, k) => x.classList.toggle('on', k === tipAt));
+  }
+  function setPage(i) {   // i = -1: the next page
+    if (!ov) return; const pg = ov.querySelectorAll('.xb-pg'); if (!pg.length) return;
+    const cur = [...pg].findIndex(x => x.classList.contains('on')), to = i < 0 ? (cur + 1) % pg.length : Math.min(i, pg.length - 1);
+    pg.forEach((x, k) => { x.classList.toggle('on', k === to); x.classList.toggle('turn', k === to && i < 0); }); const n = ov.querySelector('.xb-pn'); if (n) n.textContent = to + 1;
+  }
+  function runPages(el, every) {
+    let i = 0;
+    const tm = setInterval(() => {
+      const pg = el.querySelectorAll('.pp-xpg'); if (!document.body.contains(el) || !pg.length) return clearInterval(tm);
+      pg[i % pg.length].classList.remove('on'); i++; pg[i % pg.length].classList.add('on');
+      const n = el.querySelector('.pp-xn'); if (n) n.textContent = (i % pg.length) + 1;
+      if (i >= pg.length - 1) clearInterval(tm);
+    }, every);
+  }
   // free rooms now in this building and the nearest others (for the map slide): rooms with no in-person lecture at this minute
   function freeNear(b, n) {
     if (!TT || !TT.sections || !CAMPUS) return [];
@@ -295,7 +513,12 @@
     const urg = live.filter(p => p.type === 'urgent');
     const al = D && D.alert && D.alert.title && (D.alert.screens || ['*']).some(t => inTarget(t, KEY)) && (!D.alert.until || D.alert.until > new Date().toISOString()) ? D.alert : null;
     tick = ads.filter(p => p.type === 'ticker');
-    show = slides(ads);
+    // its account chooses what the screen shows (show): exams (the board all the time), lectures (the usual screen),
+    // both (one minute each, in turn)
+    const bp = ads.find(p => p.type === 'exams' && p.show !== 'lectures' && exView(p, n)) || null;
+    board = bp && (bp.show !== 'both' || phase() === 0) ? bp : null; boardBoth = !!bp && bp.show === 'both';
+    show = slides(ads).filter(sl => sl.kind !== 'exams');
+    ads.filter(p => p.type === 'exams' && exData(p) === undefined).forEach(p => { const q = exLoad(p); if (!q.seen) { q.seen = 1; q.then(() => draw()); } });
     // «خريطة الحرم» on this screen (set by the admin per screen): one more slide in the rotation
     const wantMap = set.map && set.mode !== 'off' && !(exams && !set.exams), wantLapse = set.lapse && set.mode !== 'off' && !(exams && !set.exams);
     if ((wantMap || wantLapse || (al && al.evac)) && CAMPUS === undefined) { CAMPUS = null; fetch('data/campus.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(c => { CAMPUS = c || false; draw(); }).catch(() => { CAMPUS = false; }); }
@@ -311,10 +534,15 @@
     if (uHTML && !document.getElementById('pp-urg')) SCR.querySelector('.scr-top').insertAdjacentHTML('afterend', uHTML);
     if (old.t && old.t.dataset.k !== tHTML.length + tick.map(p => p.id).join()) old.t.remove();
     if (tHTML && !document.getElementById('pp-tick')) { SCR.querySelector('.scr-foot').insertAdjacentHTML('beforebegin', tHTML); const t = document.getElementById('pp-tick'); t.dataset.k = tHTML.length + tick.map(p => p.id).join(); tk = 0; }
-    if (uHTML || tHTML || al || show.length) css();
+    if (uHTML || tHTML || al || board || show.length) css();
     layout();
     if (al) { cover(alertHTML(al, here, CAMPUS), 0, 'al'); return; }
     if (ov && ov.dataset.k === 'al') hide();
+    if (board) {   // the exams board, redrawn every minute in place (the page being shown stays)
+      const html = boardHTML(board, n);
+      if (ov && ov.dataset.k === 'ex') { const pn = ov.querySelectorAll('.xb-pg'), at = [...pn].findIndex(x => x.classList.contains('on')); ov.innerHTML = html; fitBoard(ov); setPage(Math.max(0, at)); }
+      else { cover(html, 0, 'ex'); fitBoard(ov); }
+    } else if (ov && ov.dataset.k === 'ex') hide();
   }
   // the middle area covered by a slide; secs = 0: until taken away
   function cover(html, secs, k) {
@@ -336,16 +564,26 @@
     const tt = document.querySelectorAll('#pp-tick .pp-tt > span');
     if (tt.length > 1 && Math.floor(Date.now() / 1000) % 8 === 0) { tt.forEach(s => s.classList.remove('on')); tt[++tk % tt.length].classList.add('on'); }
     if (ov && ov.dataset.k === 'al') return;
+    if (boardBoth && phase() !== lastPhase) { lastPhase = phase(); draw(); }
+    if (ov && ov.dataset.k === 'ex') { const t = Math.floor(Date.now() / 1000); if (t % 10 === 0) setPage(-1); if (t % 6 === 0) tipTurn(1); else tipTurn(0); return; }   // the board turns a page every 10 seconds
     if (!ov && show.length && Date.now() >= nextAt) {
       const set = settingsFor(D, KEY), secs = Math.max(5, Math.min(60, +set.secs || 15));
-      const sl = show[si++ % show.length], dur = sl.kind === 'lapse' ? Math.max(secs, 40) : secs;
+      const sl = show[si++ % show.length], xv = sl.kind === 'exams' ? exView(sl.p, now()) : null;
+      if (sl.kind === 'exams' && !xv) { nextAt = Date.now() + 2000; return; }
+      // a timetable keeps each page 12 seconds (at least the screen's time, at most a minute)
+      const dur = sl.kind === 'lapse' ? Math.max(secs, 40) : xv ? Math.max(secs, Math.min(60, xv.pages.length * 12)) : secs;
       cover(slideHTML(sl, now()), dur, 's' + si);
       if (sl.kind === 'lapse' && ov) runLapse(ov, sl.L, sl.C, dur * 1000);
+      if (xv && xv.pages.length > 1 && ov) runPages(ov, dur * 1000 / xv.pages.length);
       nextAt = Date.now() + dur * 1000 + Math.max(1, Math.min(30, +set.every || 3)) * 60000;
     }
   }
+  // the site's font arrives after the first drawing and makes the text a little larger: measure the board again then
+  const refit = () => { if (ov && ov.dataset.k === 'ex') { const pn = [...ov.querySelectorAll('.xb-pg')].findIndex(x => x.classList.contains('on')); draw(); if (pn > 0) setPage(pn); } };
+  if (document.fonts) { document.fonts.ready.then(refit); document.fonts.addEventListener && document.fonts.addEventListener('loadingdone', refit); }
+  window.addEventListener('resize', () => { if (ov && ov.dataset.k === 'ex' && SCR) { const r = SCR.querySelector('.scr-main').getBoundingClientRect(); Object.assign(ov.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px', height: r.height + 'px' }); draw(); } });
   setInterval(second, 1000);
   setInterval(draw, 60000);
   load();
-  setInterval(load, DEMO ? 10000 : 3 * 60000);
+  setInterval(load, DEMO ? 10000 : 60000);   // a change from «إعلانات الشاشات» reaches the screen within a minute of being published
 })();
